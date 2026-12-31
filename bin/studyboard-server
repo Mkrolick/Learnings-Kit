@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+if [ ! -x "$ROOT/tools/.venv/bin/studyboard-server" ]; then
+  (cd "$ROOT/tools" && uv sync --quiet) >&2
+fi
+exec "$ROOT/tools/.venv/bin/studyboard-server" "$@"

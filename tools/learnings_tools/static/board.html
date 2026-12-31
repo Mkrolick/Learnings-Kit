@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>StudyBoard v2</title>
+<link rel="stylesheet" href="/static/katex/katex.min.css">
+<script defer src="/static/katex/katex.min.js"></script>
+<script defer src="/static/katex/auto-render.min.js"></script>
+<style>
+  :root {
+    --bar: #f5f5f3; --ink: #161616; --muted: #666; --line: #dcdcd6;
+    --accent: #2457d6; --green: #178a3a; --amber: #b45309; --card: #fffdf2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: #fff; overflow: hidden;
+    font: 15px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--ink);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  canvas { position: fixed; inset: 0; touch-action: none; display: block; z-index: 1; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 2; width: 100%; height: 100%; }
+  #top {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 4;
+    padding-top: env(safe-area-inset-top); background: var(--bar);
+    border-bottom: 1px solid var(--line); box-shadow: 0 1px 4px rgba(0,0,0,.05);
+  }
+  #bar { display: flex; gap: 6px; align-items: center; padding: 7px 10px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-size: 13.5px; padding: 6px 10px; border: 1px solid #c9c9c2;
+    border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer;
+  }
+  button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .sw { width: 25px; height: 25px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #999; padding: 0; }
+  .sw.on { box-shadow: 0 0 0 3px var(--accent); }
+  .sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
+  #note-in {
+    font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid #c9c9c2;
+    border-radius: 8px; width: 150px; background: #fff; color: var(--ink);
+    -webkit-user-select: text; user-select: text;
+  }
+  #btn-clarify { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; font-weight: 500; }
+  #btn-hint { border-color: #e0b252; background: #fff9eb; color: #8a4b08; font-weight: 500; }
+  #btn-submit { background: var(--green); color: #fff; border-color: var(--green); font-weight: 600; }
+  #status { margin-left: auto; font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+  #badge { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: #e8eefc; color: #1b44a8; }
+  #problem-card {
+    padding: 9px 14px; background: var(--card); border-top: 1px solid #ece3b8;
+    line-height: 1.45; max-height: 25vh; overflow-y: auto; font-size: 15.5px;
+    -webkit-user-select: text; user-select: text;
+  }
+  #problem-card.collapsed { max-height: 2.3em; overflow: hidden; }
+  #problem-card:empty { display: none; }
+  #banner {
+    padding: 8px 14px; background: #eef6ff; border-top: 1px solid #bdd7ff;
+    color: #103878; font-size: 15px; line-height: 1.4; max-height: 16vh; overflow-y: auto;
+  }
+  #banner:empty { display: none; }
+  .drawer {
+    position: fixed; top: 96px; right: 12px; bottom: 16px; width: min(410px, 46vw);
+    background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.12); z-index: 5; display: none;
+    flex-direction: column; overflow: hidden;
+  }
+  .drawer.open { display: flex; }
+  .drawer-hdr { padding: 9px 12px; background: var(--bar); border-bottom: 1px solid var(--line); font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .drawer-body { padding: 12px; overflow-y: auto; line-height: 1.45; font-size: 14px; }
+  .drawer-body img { max-width: 100%; border: 1px solid #e5e5e0; border-radius: 6px; margin-top: 6px; }
+  .att-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: #fafaf8; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<svg id="overlay"></svg>
+
+<div id="top">
+  <div id="bar">
+    <span id="badge">StudyBoard</span>
+    <button id="pen" class="on">Pen</button>
+    <button id="eraser">Eraser</button>
+    <button class="sw on" data-c="#161616" style="background:#161616" aria-label="black"></button>
+    <button class="sw" data-c="#2457d6" style="background:#2457d6" aria-label="blue"></button>
+    <button class="sw" data-c="#d02626" style="background:#d02626" aria-label="red"></button>
+    <button class="sw" data-c="#178a3a" style="background:#178a3a" aria-label="green"></button>
+    <button id="size">Med</button>
+    <span class="sep"></span>
+    <button id="undo">Undo</button>
+    <button id="redo">Redo</button>
+    <span class="sep"></span>
+    <button id="prev">‹</button><span id="pg">1/1</span><button id="next">›</button>
+    <button id="newp">+ Page</button>
+    <button id="fit">Fit</button>
+    <button id="clear">Clear</button>
+    <button id="toggle-prompt">Prompt ▾</button>
+    <button id="toggle-refs" style="display:none">Refs</button>
+    <button id="toggle-hist">History</button>
+    <span id="status">ready</span>
+    <input id="note-in" type="text" placeholder="Optional note…">
+    <button id="btn-clarify" title="Ask tutor to clarify prompt or notation">Clarify ?</button>
+    <button id="btn-hint">Hint ?</button>
+    <button id="btn-submit">Submit ↑</button>
+  </div>
+  <div id="problem-card"></div>
+  <div id="banner"></div>
+</div>
+
+<div id="ref-drawer" class="drawer">
+  <div class="drawer-hdr"><span>Reference Material</span><button id="close-refs" style="padding:2px 8px">✕</button></div>
+  <div id="ref-body" class="drawer-body"></div>
+</div>
+
+<div id="hist-drawer" class="drawer">
+  <div class="drawer-hdr"><span>Previous Attempts</span><button id="close-hist" style="padding:2px 8px">✕</button></div>
+  <div id="hist-body" class="drawer-body"></div>
+</div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  let TOKEN = qs.get('t') || localStorage.getItem('sb2-token') || '';
+  if (qs.get('t')) {
+    try { localStorage.setItem('sb2-token', TOKEN); } catch (e) {}
+    history.replaceState(null, '', location.pathname);
+  }
+
+  const api = (path, opts = {}) => fetch(path, {
+    ...opts,
+    cache: 'no-store',
+    headers: { 'x-board-key': TOKEN, ...(opts.headers || {}) }
+  });
+
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const svg = document.getElementById('overlay');
+  const topEl = document.getElementById('top');
+  const probEl = document.getElementById('problem-card');
+  const bannerEl = document.getElementById('banner');
+  const badgeEl = document.getElementById('badge');
+  const statusEl = document.getElementById('status');
+  const pgEl = document.getElementById('pg');
+  const noteEl = document.getElementById('note-in');
+
+  let DPR = window.devicePixelRatio || 1, W = innerWidth, H = innerHeight;
+  let doc = { rev: 0, cur: 0, problem_id: 'scratch', pages: [[]] };
+  let annotations = [];
+  let views = [];
+  const undoStack = [], redoStack = [];
+  let tool = 'pen', color = '#161616', widthIdx = 1;
+  const WIDTHS = [1.4, 2.4, 4.2], WNAMES = ['Thin', 'Med', 'Thick'];
+  let penSeen = false, drawing = null, panState = null, touches = new Map();
+  let saveTimer = null, dirty = false, lastPromptTs = 0;
+  let multiTapStart = 0, multiTapMax = 0;
+
+  const curPage = () => doc.pages[doc.cur] || (doc.pages[doc.cur] = []);
+  const topH = () => topEl.getBoundingClientRect().height;
+  const curView = () => views[doc.cur] || (views[doc.cur] = { x: 0, y: -topH() - 16, s: 1 });
+
+  function worldToScreen(wx, wy) { const v = curView(); return [(wx - v.x) * v.s, (wy - v.y) * v.s]; }
+  function screenToWorld(sx, sy) { const v = curView(); return [sx / v.s + v.x, sy / v.s + v.y]; }
+
+  function renderMathInto(el, rawMd) {
+    if (!rawMd) { el.innerHTML = ''; return; }
+    const safe = rawMd.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\n/g, '<br>');
+    el.innerHTML = safe;
+    if (window.renderMathInElement) {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false },
+          { left: '\\(', right: '\\)', display: false },
+          { left: '\\[', right: '\\]', display: true }
+        ],
+        throwOnError: false
+      });
+    }
+  }
+
+  function resize() {
+    DPR = window.devicePixelRatio || 1; W = innerWidth; H = innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    redraw();
+  }
+
+  function drawStroke(s) {
+    const pts = s.pts; if (!pts || !pts.length) return;
+    const v = curView();
+    ctx.strokeStyle = s.c || '#161616'; ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const sw = (pr) => Math.max(1, (s.w || 2.4) * (0.55 + 0.85 * (pr ?? 0.5)) * v.s * DPR);
+    if (pts.length === 1) {
+      const [sx, sy] = worldToScreen(pts[0][0], pts[0][1]);
+      ctx.beginPath(); ctx.arc(sx * DPR, sy * DPR, sw(pts[0][2]) / 2, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = worldToScreen(pts[i - 1][0], pts[i - 1][1]);
+      const [x1, y1] = worldToScreen(pts[i][0], pts[i][1]);
+      ctx.lineWidth = sw(((pts[i - 1][2] ?? 0.5) + (pts[i][2] ?? 0.5)) / 2);
+      ctx.beginPath(); ctx.moveTo(x0 * DPR, y0 * DPR); ctx.lineTo(x1 * DPR, y1 * DPR); ctx.stroke();
+    }
+  }
+
+  function renderAnnotations() {
+    svg.innerHTML = '';
+    const pageNum = doc.cur + 1;
+    for (const ann of annotations) {
+      if ((ann.page || 1) !== pageNum || !Array.isArray(ann.bbox)) continue;
+      const [wx1, wy1, wx2, wy2] = ann.bbox;
+      const [sx1, sy1] = worldToScreen(wx1 - 8, wy1 - 8);
+      const [sx2, sy2] = worldToScreen(wx2 + 8, wy2 + 8);
+      const strokeCol = ann.kind === 'clarify' ? '#2563eb' : (ann.kind === 'verified' ? '#16a34a' : '#d97706');
+      const fillCol = ann.kind === 'clarify' ? 'rgba(37,99,235,0.08)' : (ann.kind === 'verified' ? 'rgba(22,163,74,0.08)' : 'rgba(217,119,6,0.10)');
+
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', sx1); rect.setAttribute('y', sy1);
+      rect.setAttribute('width', Math.max(16, sx2 - sx1)); rect.setAttribute('height', Math.max(16, sy2 - sy1));
+      rect.setAttribute('rx', '8'); rect.setAttribute('fill', fillCol);
+      rect.setAttribute('stroke', strokeCol); rect.setAttribute('stroke-width', '2');
+      rect.setAttribute('stroke-dasharray', ann.kind === 'verified' ? '' : '6 3');
+      svg.appendChild(rect);
+
+      if (ann.cluster_id || ann.short_tag) {
+        const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('x', sx1 + 4); txt.setAttribute('y', Math.max(14, sy1 - 5));
+        txt.setAttribute('fill', strokeCol); txt.setAttribute('font-size', '12');
+        txt.setAttribute('font-weight', '600');
+        txt.textContent = (ann.cluster_id ? '[' + ann.cluster_id + '] ' : '') + (ann.short_tag || '');
+        svg.appendChild(txt);
+      }
+    }
+  }
+
+  function redraw() {
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    for (const s of curPage()) drawStroke(s);
+    pgEl.textContent = (doc.cur + 1) + '/' + doc.pages.length;
+    renderAnnotations();
+  }
+
+  function snapshotUndo() {
+    undoStack.push(JSON.stringify(doc.pages));
+    if (undoStack.length > 50) undoStack.shift();
+    redoStack.length = 0;
+  }
+  function doUndo() {
+    if (!undoStack.length) return;
+    redoStack.push(JSON.stringify(doc.pages));
+    doc.pages = JSON.parse(undoStack.pop());
+    doc.cur = Math.min(doc.cur, doc.pages.length - 1);
+    redraw(); scheduleSave();
+  }
+  function doRedo() {
+    if (!redoStack.length) return;
+    undoStack.push(JSON.stringify(doc.pages));
+    doc.pages = JSON.parse(redoStack.pop());
+    doc.cur = Math.min(doc.cur, doc.pages.length - 1);
+    redraw(); scheduleSave();
+  }
+
+  function eraseWorld(wx, wy) {
+    const r = 14 / curView().s;
+    const pg = curPage();
+    const next = pg.filter(s => !s.pts.some(p => Math.hypot(p[0] - wx, p[1] - wy) < r));
+    if (next.length !== pg.length) { doc.pages[doc.cur] = next; redraw(); scheduleSave(); }
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); cv.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'pen') {
+      penSeen = true;
+      const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+      snapshotUndo();
+      if (tool === 'eraser') { drawing = { erase: true }; eraseWorld(wx, wy); return; }
+      const st = { c: color, w: WIDTHS[widthIdx], pts: [[Math.round(wx*10)/10, Math.round(wy*10)/10, Math.round((e.pressure || 0.5)*100)/100]] };
+      curPage().push(st); drawing = st; redraw();
+      return;
+    }
+    if (touches.size === 0) { multiTapStart = performance.now(); multiTapMax = 0; }
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
+    multiTapMax = Math.max(multiTapMax, touches.size);
+
+    if (!penSeen && touches.size === 1 && e.pointerType === 'mouse') {
+      const [wx, wy] = screenToWorld(e.clientX, e.clientY);
+      snapshotUndo();
+      if (tool === 'eraser') { drawing = { erase: true }; eraseWorld(wx, wy); return; }
+      const st = { c: color, w: WIDTHS[widthIdx], pts: [[Math.round(wx*10)/10, Math.round(wy*10)/10, 0.5]] };
+      curPage().push(st); drawing = st; redraw();
+      return;
+    }
+    if (touches.size === 1) {
+      const v = curView();
+      panState = { mode: 'pan', sx: e.clientX, sy: e.clientY, vx: v.x, vy: v.y, moved: false };
+    } else if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const v = curView();
+      panState = {
+        mode: 'pinch', moved: false,
+        mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2,
+        dist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
+        vx: v.x, vy: v.y, vs: v.s
+      };
+    }
+  });
+
+  cv.addEventListener('pointermove', e => {
+    if (drawing && (e.pointerType === 'pen' || (!penSeen && e.pointerType === 'mouse'))) {
+      e.preventDefault();
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const ev of evs) {
+        const [wx, wy] = screenToWorld(ev.clientX, ev.clientY);
+        if (drawing.erase) { eraseWorld(wx, wy); continue; }
+        drawing.pts.push([Math.round(wx*10)/10, Math.round(wy*10)/10, Math.round((ev.pressure || 0.5)*100)/100]);
+      }
+      redraw();
+      return;
+    }
+    if (!touches.has(e.pointerId)) return;
+    const prev = touches.get(e.pointerId);
+    touches.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
+    if (Math.hypot(e.clientX - prev.sx, e.clientY - prev.sy) > 12 && panState) panState.moved = true;
+    const v = curView();
+    if (panState && panState.mode === 'pan' && touches.size === 1) {
+      v.x = panState.vx - (e.clientX - panState.sx) / v.s;
+      v.y = panState.vy - (e.clientY - panState.sy) / v.s;
+      redraw();
+    } else if (panState && panState.mode === 'pinch' && touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const d = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+      const ns = Math.min(4.0, Math.max(0.3, panState.vs * (d / panState.dist)));
+      const wx = panState.mx / panState.vs + panState.vx;
+      const wy = panState.my / panState.vs + panState.vy;
+      const nmx = (a.x + b.x) / 2, nmy = (a.y + b.y) / 2;
+      v.s = ns; v.x = wx - nmx / ns; v.y = wy - nmy / ns;
+      redraw();
+    }
+  });
+
+  function endPointer(e) {
+    if (drawing && (e.pointerType === 'pen' || e.pointerType === 'mouse')) {
+      drawing = null; scheduleSave();
+    }
+    touches.delete(e.pointerId);
+    if (touches.size === 0) {
+      // 2-finger tap = Undo, 3-finger tap = Redo
+      if (multiTapMax >= 2 && performance.now() - multiTapStart < 280 && (!panState || !panState.moved)) {
+        if (multiTapMax === 2) doUndo();
+        else if (multiTapMax >= 3) doRedo();
+      }
+      panState = null; multiTapMax = 0;
+    }
+  }
+  cv.addEventListener('pointerup', endPointer);
+  cv.addEventListener('pointercancel', endPointer);
+  document.addEventListener('touchmove', e => { if (e.target === cv) e.preventDefault(); }, { passive: false });
+
+  function scheduleSave() {
+    dirty = true; statusEl.textContent = 'saving…';
+    clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 450);
+  }
+  async function flushSave() {
+    if (!dirty) return; dirty = false;
+    try {
+      const r = await api('/api/strokes', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cur: doc.cur, pages: doc.pages })
+      });
+      if (r.ok) { const j = await r.json(); doc.rev = j.rev; statusEl.textContent = 'saved ✓'; }
+      else { dirty = true; statusEl.textContent = 'error ' + r.status; }
+    } catch (e) {
+      dirty = true; statusEl.textContent = 'offline – retrying';
+      setTimeout(flushSave, 2500);
+    }
+  }
+
+  async function sendSubmission(intent) {
+    clearTimeout(saveTimer); dirty = false;
+    const note = noteEl.value.trim();
+    statusEl.textContent = intent === 'hint' ? 'requesting hint…' : (intent === 'clarify' ? 'asking…' : 'submitting…');
+    try {
+      const r = await api('/api/submit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ intent, note, cur: doc.cur, pages: doc.pages })
+      });
+      if (r.ok) {
+        noteEl.value = '';
+        statusEl.textContent = intent === 'hint' ? 'hint requested ✓' : (intent === 'clarify' ? 'question sent ✓' : 'submitted ↑');
+      } else {
+        statusEl.textContent = 'submit failed';
+      }
+    } catch (e) { statusEl.textContent = 'submit offline'; }
+  }
+
+  async function loadHistory() {
+    const body = document.getElementById('hist-body');
+    body.innerHTML = 'Loading…';
+    try {
+      const r = await api('/api/attempts?problem_id=' + encodeURIComponent(doc.problem_id || 'scratch'));
+      const j = await r.json();
+      const atts = j.attempts || [];
+      if (!atts.length) { body.innerHTML = 'No archived submissions for this problem yet.'; return; }
+      body.innerHTML = '';
+      for (const a of atts.slice().reverse()) {
+        const card = document.createElement('div');
+        card.className = 'att-card';
+        const dt = new Date(a.saved_at * 1000).toLocaleString();
+        const hdr = document.createElement('div');
+        hdr.style.display = 'flex'; hdr.style.justifyContent = 'space-between'; hdr.style.alignItems = 'center';
+        hdr.innerHTML = `<strong>${a.name}${a.starred ? ' ★' : ''}</strong><span style="font-size:12px;color:#666">${dt}</span>`;
+        const btn = document.createElement('button');
+        btn.textContent = 'Resume strokes';
+        btn.style.marginTop = '6px'; btn.style.fontSize = '12px'; btn.style.padding = '4px 8px';
+        btn.onclick = async () => {
+          const rr = await api('/api/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder: a.folder }) });
+          if (rr.ok) { await syncState(true); statusEl.textContent = 'resumed ' + a.name; }
+        };
+        card.appendChild(hdr);
+        card.appendChild(btn);
+        for (const p of (a.pages || [])) {
+          const im = document.createElement('img');
+          im.src = `/api/attempt-png?t=${encodeURIComponent(TOKEN)}&folder=${encodeURIComponent(a.folder)}&file=${encodeURIComponent(p)}`;
+          card.appendChild(im);
+        }
+        body.appendChild(card);
+      }
+    } catch (e) { body.innerHTML = 'Could not load attempts.'; }
+  }
+
+  document.getElementById('pen').onclick = () => { tool = 'pen'; document.getElementById('pen').classList.add('on'); document.getElementById('eraser').classList.remove('on'); };
+  document.getElementById('eraser').onclick = () => { tool = 'eraser'; document.getElementById('eraser').classList.add('on'); document.getElementById('pen').classList.remove('on'); };
+  document.querySelectorAll('.sw').forEach(b => b.onclick = () => {
+    color = b.dataset.c; tool = 'pen';
+    document.getElementById('pen').classList.add('on'); document.getElementById('eraser').classList.remove('on');
+    document.querySelectorAll('.sw').forEach(x => x.classList.toggle('on', x === b));
+  });
+  document.getElementById('size').onclick = (e) => { widthIdx = (widthIdx + 1) % WIDTHS.length; e.target.textContent = WNAMES[widthIdx]; };
+  document.getElementById('undo').onclick = doUndo;
+  document.getElementById('redo').onclick = doRedo;
+  document.getElementById('prev').onclick = () => { if (doc.cur > 0) { doc.cur--; redraw(); scheduleSave(); } };
+  document.getElementById('next').onclick = () => { if (doc.cur < doc.pages.length - 1) { doc.cur++; redraw(); scheduleSave(); } };
+  document.getElementById('newp').onclick = () => { snapshotUndo(); doc.pages.push([]); doc.cur = doc.pages.length - 1; redraw(); scheduleSave(); };
+  document.getElementById('clear').onclick = () => { if (curPage().length) { snapshotUndo(); doc.pages[doc.cur] = []; redraw(); scheduleSave(); } };
+  document.getElementById('fit').onclick = () => {
+    const pg = curPage();
+    if (!pg.length) { views[doc.cur] = { x: 0, y: -topH() - 16, s: 1 }; redraw(); return; }
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const s of pg) for (const p of s.pts) { x1 = Math.min(x1, p[0]); y1 = Math.min(y1, p[1]); x2 = Math.max(x2, p[0]); y2 = Math.max(y2, p[1]); }
+    const availH = H - topH() - 40, availW = W - 40;
+    const ns = Math.min(2.0, Math.max(0.35, Math.min(availW / Math.max(100, x2 - x1), availH / Math.max(100, y2 - y1))));
+    views[doc.cur] = { x: x1 - 20 / ns, y: y1 - (topH() + 20) / ns, s: ns };
+    redraw();
+  };
+  document.getElementById('toggle-prompt').onclick = () => probEl.classList.toggle('collapsed');
+  document.getElementById('toggle-refs').onclick = () => { document.getElementById('hist-drawer').classList.remove('open'); document.getElementById('ref-drawer').classList.toggle('open'); };
+  document.getElementById('close-refs').onclick = () => document.getElementById('ref-drawer').classList.remove('open');
+  document.getElementById('toggle-hist').onclick = () => {
+    document.getElementById('ref-drawer').classList.remove('open');
+    const hd = document.getElementById('hist-drawer');
+    hd.classList.toggle('open');
+    if (hd.classList.contains('open')) loadHistory();
+  };
+  document.getElementById('close-hist').onclick = () => document.getElementById('hist-drawer').classList.remove('open');
+  document.getElementById('btn-clarify').onclick = () => sendSubmission('clarify');
+  document.getElementById('btn-hint').onclick = () => sendSubmission('hint');
+  document.getElementById('btn-submit').onclick = () => sendSubmission('submit');
+
+  function applyPrompt(prm) {
+    if (!prm) return;
+    if ((prm.updated_at || 0) !== lastPromptTs) {
+      lastPromptTs = prm.updated_at || 0;
+      badgeEl.textContent = (prm.mode_badge || 'StudyBoard') + (prm.problem_id && prm.problem_id !== 'scratch' ? ' · ' + prm.problem_id : '');
+      renderMathInto(probEl, prm.prompt_md || '');
+      renderMathInto(bannerEl, prm.banner_md || '');
+      annotations = prm.annotations || [];
+      const refs = prm.references || [];
+      const refBtn = document.getElementById('toggle-refs');
+      const refBody = document.getElementById('ref-body');
+      refBtn.style.display = refs.length ? '' : 'none';
+      if (refs.length) {
+        refBody.innerHTML = '';
+        for (const rf of refs) {
+          const d = document.createElement('div');
+          d.style.marginBottom = '12px';
+          renderMathInto(d, (rf.title ? '**' + rf.title + '**\n' : '') + (rf.content_md || ''));
+          if (rf.image_url) {
+            const im = document.createElement('img');
+            im.src = rf.image_url;
+            d.appendChild(im);
+          }
+          refBody.appendChild(d);
+        }
+      }
+      redraw();
+    }
+  }
+
+  async function syncState(initial = false) {
+    try {
+      const r = await api('/api/state');
+      if (!r.ok) return;
+      const j = await r.json();
+      if (initial || (!dirty && !drawing && (j.doc.rev > doc.rev))) { doc = j.doc; redraw(); }
+      applyPrompt(j.prompt);
+    } catch (e) {}
+  }
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('load', () => { resize(); syncState(true); setInterval(() => syncState(false), 1800); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,478 @@
+"""Math-aware document ingestion, printed-page calibration, hybrid FTS5 search, and scanned page rendering."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pymupdf as fitz
+import yaml
+
+from .config import library_dir, repo_root
+from .db import now_iso
+
+BLOCK_HEADER_RE = re.compile(
+    r"^(?:(Definition|Theorem|Lemma|Proposition|Corollary|Proof|Example|Exercise|Remark|Question)\s+([0-9]+(?:\.[0-9]+)*)|([0-9]+\.[0-9]+(?:\.[0-9]+)*)\s+(Definition|Theorem|Lemma|Proposition|Corollary|Example|Exercise|Remark)\b)",
+    re.MULTILINE,
+)
+
+LATEX_TOKEN_RE = re.compile(
+    r"(\\[A-Za-z]+|[∑∏∫√∞≤≥≠≈∈∉⊂⊆∪∩→⇒⇔∀∃∂∇θλμσπ]|_\{[^}]+\}|\^\{[^}]+\})"
+)
+
+
+def extract_latex_tokens(text: str) -> str:
+    tokens = LATEX_TOKEN_RE.findall(text)
+    return " ".join(dict.fromkeys(tokens))[:1000]
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def detect_pdf_text_and_offset(doc: fitz.Document) -> tuple[bool, int]:
+    """Detect whether a PDF has an embedded text layer and estimate printed-page offset."""
+    sample_indices = [min(len(doc) - 1, idx) for idx in (5, 15, 25, 40, 80) if idx < len(doc)]
+    total_chars = 0
+    candidate_offsets: list[int] = []
+
+    for pno in sample_indices:
+        txt = doc[pno].get_text("text").strip()
+        total_chars += len(txt)
+        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        for edge_line in (lines[:2] + lines[-2:]):
+            m = re.match(r"^(?:This is page\s+)?([1-9][0-9]{0,3})$", edge_line)
+            if m:
+                printed = int(m.group(1))
+                off = (pno + 1) - printed
+                if -5 <= off <= 60:
+                    candidate_offsets.append(off)
+
+    has_text = total_chars > 250
+    if candidate_offsets:
+        # Mode of detected offsets
+        offset = max(set(candidate_offsets), key=candidate_offsets.count)
+    else:
+        offset = 0
+    return has_text, offset
+
+
+def ingest_pdf(
+    con: sqlite3.Connection,
+    *,
+    source_id: str,
+    pdf_path: Path,
+    title: str,
+    authors: str = "",
+    year: int | None = None,
+    page_offset: int | None = None,
+    academic_level: str = "honors",
+    role_notes: str = "",
+    copy_to_library: bool = True,
+) -> dict[str, Any]:
+    """Ingest a PDF into ~/LearningsData/library/<source_id>/ and index chunks + TOC in SQLite."""
+    src = pdf_path.expanduser().resolve()
+    if not src.exists():
+        raise FileNotFoundError(f"Source PDF not found: {src}")
+
+    digest = sha256_file(src)
+    dest_dir = library_dir() / source_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / "pages").mkdir(exist_ok=True)
+    (dest_dir / "rendered").mkdir(exist_ok=True)
+
+    stored_pdf = dest_dir / "source.pdf"
+    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != digest):
+        shutil.copy2(src, stored_pdf)
+    active_pdf = stored_pdf if stored_pdf.exists() else src
+
+    doc = fitz.open(str(active_pdf))
+    total_pages = len(doc)
+    has_text, detected_offset = detect_pdf_text_and_offset(doc)
+    final_offset = detected_offset if page_offset is None else int(page_offset)
+    toc = doc.get_toc()  # [[lvl, title, pdf_page_1based], ...]
+    ts = now_iso()
+
+    con.execute(
+        """
+        INSERT INTO doc_sources (
+            source_id, title, authors, year, format, provenance_tier,
+            has_text_layer, total_pdf_pages, sha256, local_path,
+            page_offset, academic_level, notes, ingested_at
+        ) VALUES (?, ?, ?, ?, 'pdf', 'inspected_full', ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source_id) DO UPDATE SET
+            title = excluded.title,
+            authors = excluded.authors,
+            year = excluded.year,
+            provenance_tier = 'inspected_full',
+            has_text_layer = excluded.has_text_layer,
+            total_pdf_pages = excluded.total_pdf_pages,
+            sha256 = excluded.sha256,
+            local_path = excluded.local_path,
+            page_offset = excluded.page_offset,
+            academic_level = excluded.academic_level,
+            notes = excluded.notes,
+            ingested_at = excluded.ingested_at
+        """,
+        (
+            source_id,
+            title,
+            authors,
+            year,
+            1 if has_text else 0,
+            total_pages,
+            digest,
+            str(active_pdf),
+            final_offset,
+            academic_level,
+            role_notes,
+            ts,
+        ),
+    )
+
+    # Clear old chunks for idempotent re-ingestion
+    con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
+    con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
+
+    chunks_written = 0
+
+    # Index embedded PDF bookmarks/TOC entries first (skipping dummy DJVU 'a000' or negative page markers)
+    for idx, entry in enumerate(toc):
+        lvl, heading, pdf_pg = entry[0], entry[1].strip(), int(entry[2])
+        if pdf_pg < 1 or re.fullmatch(r"[a-zA-Z]\d{3,4}", heading):
+            continue
+        printed_pg = pdf_pg - final_offset
+        cid = f"{source_id}::toc::{idx:04d}"
+        con.execute(
+            """
+            INSERT INTO doc_chunks (
+                chunk_id, source_id, chunk_type, label_number, chapter, section,
+                printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
+                content_md, latex_tokens
+            ) VALUES (?, ?, 'toc_entry', ?, ?, ?, ?, ?, ?, ?, ?, '')
+            """,
+            (
+                cid,
+                source_id,
+                f"TOC-L{lvl}",
+                heading if lvl == 1 else "",
+                heading,
+                printed_pg,
+                printed_pg,
+                pdf_pg,
+                pdf_pg,
+                f"[TOC Level {lvl}] {heading} (printed p. {printed_pg}, PDF p. {pdf_pg})",
+            ),
+        )
+        con.execute(
+            """
+            INSERT INTO doc_chunks_fts (chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens)
+            VALUES (?, ?, ?, ?, ?, ?, '')
+            """,
+            (cid, source_id, f"TOC-L{lvl}", heading if lvl == 1 else "", heading, heading),
+        )
+        chunks_written += 1
+
+    current_chapter = ""
+    if has_text:
+        for pno in range(total_pages):
+            pdf_pg = pno + 1
+            printed_pg = pdf_pg - final_offset
+            raw_txt = doc[pno].get_text("text")
+            clean_txt = _clean_page_text(raw_txt)
+            if not clean_txt:
+                continue
+
+            (dest_dir / "pages" / f"page_{pdf_pg:04d}.md").write_text(clean_txt, encoding="utf-8")
+
+            ch_m = re.search(r"^(?:Chapter\s+\d+|^\d+\s+[A-Z][^\n]{3,60})", clean_txt, re.MULTILINE)
+            if ch_m:
+                current_chapter = ch_m.group(0).strip()[:80]
+
+            for sub_idx, seg in enumerate(_split_math_blocks(clean_txt)):
+                cid = f"{source_id}::p{pdf_pg:04d}::c{sub_idx:02d}"
+                ltoks = extract_latex_tokens(seg["text"])
+                con.execute(
+                    """
+                    INSERT INTO doc_chunks (
+                        chunk_id, source_id, chunk_type, label_number, chapter, section,
+                        printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
+                        content_md, latex_tokens
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid,
+                        source_id,
+                        seg["type"],
+                        seg["label"],
+                        current_chapter,
+                        seg["label"] or "",
+                        printed_pg,
+                        printed_pg,
+                        pdf_pg,
+                        pdf_pg,
+                        seg["text"],
+                        ltoks,
+                    ),
+                )
+                con.execute(
+                    """
+                    INSERT INTO doc_chunks_fts (
+                        chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (cid, source_id, seg["label"] or "", current_chapter, seg["label"] or "", seg["text"], ltoks),
+                )
+                chunks_written += 1
+
+    meta_out = {
+        "source_id": source_id,
+        "title": title,
+        "authors": authors,
+        "year": year,
+        "sha256": digest,
+        "total_pdf_pages": total_pages,
+        "has_text_layer": has_text,
+        "page_offset": final_offset,
+        "toc_entries": len(toc),
+        "chunks_indexed": chunks_written,
+        "ingested_at": ts,
+    }
+    (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
+    doc.close()
+
+    _sync_catalog_yaml(con)
+    return meta_out
+
+
+def _clean_page_text(raw: str) -> str:
+    lines = []
+    for ln in raw.splitlines():
+        s = ln.rstrip()
+        if s.startswith("This is page ") or s.startswith("Printer: Opaque this"):
+            continue
+        lines.append(s)
+    return "\n".join(lines).strip()
+
+
+def _split_math_blocks(page_text: str) -> list[dict[str, str | None]]:
+    """Split a page along Theorem/Definition/Lemma/Proof/Example/Remark/Exercise boundaries."""
+    matches = list(BLOCK_HEADER_RE.finditer(page_text))
+    if not matches:
+        return [{"type": "prose", "label": None, "text": page_text}]
+
+    segments: list[dict[str, str | None]] = []
+    if matches[0].start() > 40:
+        lead = page_text[: matches[0].start()].strip()
+        if lead:
+            segments.append({"type": "prose", "label": None, "text": lead})
+
+    type_map = {
+        "definition": "definition",
+        "theorem": "theorem",
+        "lemma": "lemma",
+        "proposition": "proposition",
+        "corollary": "corollary",
+        "proof": "proof",
+        "example": "example",
+        "exercise": "exercise",
+        "remark": "remark",
+        "question": "exercise",
+    }
+    for i, m in enumerate(matches):
+        start = m.start()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(page_text)
+        chunk_txt = page_text[start:end].strip()
+        if m.group(1):
+            kw, num = m.group(1), m.group(2)
+        else:
+            kw, num = m.group(4), m.group(3)
+        kind_raw = kw.lower()
+        label = f"{kw} {num}"
+        segments.append(
+            {
+                "type": type_map.get(kind_raw, "prose"),
+                "label": label,
+                "text": chunk_txt,
+            }
+        )
+    return segments
+
+
+def render_source_pages(
+    con: sqlite3.Connection,
+    source_id: str,
+    printed_page_start: int,
+    printed_page_end: int | None = None,
+    use_pdf_page_numbers: bool = False,
+    dpi: int = 170,
+) -> dict[str, Any]:
+    """Render exact calibrated pages of a local PDF (especially scanned textbooks) to PNG for VLM inspection."""
+    src = con.execute("SELECT * FROM doc_sources WHERE source_id = ?", (source_id,)).fetchone()
+    if not src or not src["local_path"]:
+        raise ValueError(f"Source {source_id!r} is not locally ingested (provenance={src['provenance_tier'] if src else 'missing'})")
+
+    p_end = printed_page_end if printed_page_end is not None else printed_page_start
+    if p_end - printed_page_start > 8:
+        raise ValueError("Render at most 9 pages per call to preserve vision context hygiene.")
+
+    offset = 0 if use_pdf_page_numbers else int(src["page_offset"])
+    doc = fitz.open(src["local_path"])
+    out_dir = library_dir() / source_id / "rendered"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    zoom = dpi / 72.0
+    mat = fitz.Matrix(zoom, zoom)
+    rendered = []
+    for pg in range(printed_page_start, p_end + 1):
+        pdf_pg = pg + offset
+        if pdf_pg < 1 or pdf_pg > len(doc):
+            continue
+        printed_num = pdf_pg - int(src["page_offset"])
+        out_png = out_dir / f"pdf_{pdf_pg:04d}_printed_{printed_num:04d}.png"
+        if not out_png.exists():
+            pix = doc[pdf_pg - 1].get_pixmap(matrix=mat, alpha=False)
+            pix.save(str(out_png))
+        rendered.append(
+            {
+                "printed_page": printed_num,
+                "pdf_page": pdf_pg,
+                "png_path": str(out_png),
+            }
+        )
+    doc.close()
+    return {
+        "source_id": source_id,
+        "title": src["title"],
+        "page_offset": int(src["page_offset"]),
+        "has_text_layer": bool(src["has_text_layer"]),
+        "pages": rendered,
+    }
+
+
+def cache_transcribed_chunk(
+    con: sqlite3.Connection,
+    *,
+    source_id: str,
+    printed_page: int,
+    chunk_type: str,
+    content_md: str,
+    label_number: str = "",
+    chapter: str = "",
+    section: str = "",
+) -> dict[str, Any]:
+    """Cache a verified Markdown+LaTeX transcription of a scanned textbook page/theorem into FTS5."""
+    src = con.execute("SELECT * FROM doc_sources WHERE source_id = ?", (source_id,)).fetchone()
+    if not src:
+        raise ValueError(f"Unknown source_id: {source_id}")
+    pdf_pg = printed_page + int(src["page_offset"])
+    digest = hashlib.sha256(content_md.encode()).hexdigest()[:8]
+    cid = f"{source_id}::vlm_p{pdf_pg:04d}::{digest}"
+    ltoks = extract_latex_tokens(content_md)
+
+    con.execute(
+        """
+        INSERT OR REPLACE INTO doc_chunks (
+            chunk_id, source_id, chunk_type, label_number, chapter, section,
+            printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
+            content_md, latex_tokens
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (cid, source_id, chunk_type, label_number, chapter, section, printed_page, printed_page, pdf_pg, pdf_pg, content_md, ltoks),
+    )
+    con.execute("DELETE FROM doc_chunks_fts WHERE chunk_id = ?", (cid,))
+    con.execute(
+        """
+        INSERT INTO doc_chunks_fts (chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (cid, source_id, label_number, chapter, section, content_md, ltoks),
+    )
+    return {"chunk_id": cid, "source_id": source_id, "printed_page": printed_page, "pdf_page": pdf_pg}
+
+
+def search_sources(
+    con: sqlite3.Connection,
+    query: str,
+    source_ids: list[str] | None = None,
+    chunk_types: list[str] | None = None,
+    exact_label: str | None = None,
+    top_k: int = 6,
+) -> dict[str, Any]:
+    """Hybrid Math-IR lookup: exact theorem/remark label first, then FTS5 BM25 + LaTeX tokens."""
+    results: list[dict[str, Any]] = []
+
+    if exact_label:
+        rows = con.execute(
+            """
+            SELECT dc.*, ds.title AS source_title, ds.provenance_tier, ds.sha256
+            FROM doc_chunks dc
+            JOIN doc_sources ds ON ds.source_id = dc.source_id
+            WHERE LOWER(dc.label_number) = LOWER(?)
+            LIMIT ?
+            """,
+            (exact_label.strip(), top_k),
+        ).fetchall()
+        results.extend(dict(r) for r in rows)
+
+    if len(results) < top_k and query.strip():
+        # Sanitize FTS5 query tokens safely
+        words = [w for w in re.findall(r"[A-Za-z0-9_\\^]+", query) if len(w) >= 2]
+        if words:
+            fts_q = " OR ".join(f'"{w}"' for w in words[:10])
+            sql = """
+                SELECT dc.*, ds.title AS source_title, ds.provenance_tier, ds.sha256,
+                       bm25(doc_chunks_fts, 0.0, 0.0, 6.0, 2.5, 2.5, 1.0, 3.0) AS rank_score
+                FROM doc_chunks_fts
+                JOIN doc_chunks dc ON dc.chunk_id = doc_chunks_fts.chunk_id
+                JOIN doc_sources ds ON ds.source_id = dc.source_id
+                WHERE doc_chunks_fts MATCH ?
+            """
+            params: list[Any] = [fts_q]
+            if source_ids:
+                sql += f" AND dc.source_id IN ({','.join('?' for _ in source_ids)})"
+                params.extend(source_ids)
+            if chunk_types:
+                sql += f" AND dc.chunk_type IN ({','.join('?' for _ in chunk_types)})"
+                params.extend(chunk_types)
+            sql += " ORDER BY rank_score LIMIT ?"
+            params.append(top_k)
+
+            seen = {r["chunk_id"] for r in results}
+            for r in con.execute(sql, params).fetchall():
+                if r["chunk_id"] not in seen:
+                    results.append(dict(r))
+
+    # Also surface any scanned `inspected_full` sources lacking text layer so tutor knows it can call render_source_pages
+    scanned = con.execute(
+        "SELECT source_id, title, page_offset, total_pdf_pages, notes FROM doc_sources WHERE has_text_layer = 0"
+    ).fetchall()
+
+    return {
+        "query": query,
+        "hits": results[:top_k],
+        "scanned_sources_available_for_page_render": [dict(s) for s in scanned],
+    }
+
+
+def _sync_catalog_yaml(con: sqlite3.Connection) -> None:
+    """Write bibliographic & provenance metadata (without private local raw contents) to resources/catalog.yaml."""
+    cat_path = repo_root() / "resources" / "catalog.yaml"
+    cat_path.parent.mkdir(parents=True, exist_ok=True)
+    rows = con.execute(
+        """
+        SELECT source_id, title, authors, year, format, provenance_tier,
+               has_text_layer, total_pdf_pages, sha256, page_offset, academic_level, notes
+        FROM doc_sources ORDER BY source_id
+        """
+    ).fetchall()
+    doc = {"sources": [dict(r) | {"has_text_layer": bool(r["has_text_layer"])} for r in rows]}
+    cat_path.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")

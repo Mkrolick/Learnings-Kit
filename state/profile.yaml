@@ -1,0 +1,21 @@
+student:
+  name: Student
+  default_academic_level: honors
+  stretch_level: graduate
+  preferences:
+    - First-principles derivations and proofs over recipe memorization.
+    - Strict distinction between following an explanation (2/5) and independent mastery (4-5/5).
+    - StudyBoard v2 (iPad + Apple Pencil) for mathematical derivations and problem sets.
+    - Native FSRS-6 + FIRe hierarchical spaced review inside Learnings.
+
+interests:
+  active_disciplines:
+    - mathematics
+    - computer_science
+    - physics
+    - machine_learning
+  research_threads: []
+  explore_later: []
+  deferred: []
+
+prior_coursework: []

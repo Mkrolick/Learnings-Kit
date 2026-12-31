@@ -1,0 +1,36 @@
+# Never commit copyrighted textbooks, personal data dumps, SQLite DBs, or raw whiteboard PNGs
+*.pdf
+*.epub
+*.djvu
+*.mobi
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.svg
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Secrets & tokens
+.env
+.env.*
+.token
+.board_key
+.board_url
+
+# Python & tool caches
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# OS clutter (except bundled KaTeX assets under tools/)
+.DS_Store

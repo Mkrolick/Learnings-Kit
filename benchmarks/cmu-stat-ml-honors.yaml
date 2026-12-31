@@ -1,0 +1,68 @@
+benchmark_id: cmu-stat-ml-honors
+title: "Honors / PhD-Core Statistical Machine Learning Benchmark"
+institution: "Carnegie Mellon University (36-705 / 10-701 / 10-715) & MIT (18.650 / 6.7900)"
+requirements:
+  - benchmark_course: "MIT 18.06 / 18.700"
+    concept_id: mathematics.linear_algebra.eigendecomposition
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.065"
+    concept_id: mathematics.linear_algebra.svd
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.022 (Multivariable Calculus)"
+    concept_id: mathematics.calculus.multivariable_taylor_hessian
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Harvard Stat 110 / CMU 36-700"
+    concept_id: mathematics.probability.random_variables_moments
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "CMU 36-705"
+    concept_id: mathematics.probability.modes_of_convergence
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "CMU 36-705 / Wainwright Ch. 2"
+    concept_id: mathematics.probability.concentration_inequalities
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.650 / CMU 36-705"
+    concept_id: mathematics.probability.kl_divergence
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Casella & Berger Ch. 6 / CMU 36-705"
+    concept_id: mathematics.statistics.likelihood_identifiability
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Stanford STATS 200 / CMU 36-705"
+    concept_id: mathematics.statistics.point_estimation_decision_theory
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.650 / CMU 36-705"
+    concept_id: mathematics.statistics.mle
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.650 / Casella & Berger Ch. 7"
+    concept_id: mathematics.statistics.fisher_information_crlb
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.650 / CMU 36-705"
+    concept_id: mathematics.statistics.hypothesis_testing_lrt
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "CMU 36-705 / Stanford STATS 300A"
+    concept_id: mathematics.statistics.bayesian_inference_asymptotics
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Stanford EE364A / CMU 10-725"
+    concept_id: mathematics.optimization.convexity_duality
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "CMU 10-715 / MIT 6.7900"
+    concept_id: machine_learning.statistical_learning_theory.erm_uniform_convergence
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Stanford CS236 / CMU 10-708"
+    concept_id: machine_learning.probabilistic_models.latent_variables_em_vi
+    level: graduate
+    min_mastery: 4

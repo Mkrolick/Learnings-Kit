@@ -1,0 +1,63 @@
+unit_id: stat-ml-honors.u04
+title: "Maximum Likelihood Estimation, Fisher Information, and Asymptotic Efficiency"
+course_id: stat-ml-honors
+sequence_index: 4
+academic_level: honors
+estimated_hours: 7.5
+
+prerequisites_gate:
+  - concept_id: mathematics.probability.modes_of_convergence
+    required_mastery: 4
+  - concept_id: mathematics.probability.kl_divergence
+    required_mastery: 3
+  - concept_id: mathematics.statistics.likelihood_identifiability
+    required_mastery: 4
+  - concept_id: mathematics.calculus.multivariable_taylor_hessian
+    required_mastery: 4
+
+target_concepts:
+  - concept_id: mathematics.statistics.mle
+    target_mastery: 5
+    required_dimensions:
+      conceptual: 5
+      computational: 4
+      derivation: 5
+      proof: 4
+      application: 4
+      transfer: 4
+  - concept_id: mathematics.statistics.fisher_information_crlb
+    target_mastery: 4
+    required_dimensions:
+      conceptual: 5
+      computational: 4
+      derivation: 5
+      proof: 4
+      transfer: 4
+
+source_mappings:
+  - source_id: wasserman-all-of-stats-2004
+    provenance_tier: inspected_toc
+    sections: ["9.3-9.10", "9.14", "12.5"]
+    purpose: "Derivations of MLE, equivariance, consistency, Fisher Information, Delta-method standard errors, and local minimaxity"
+  - source_id: casella-berger-2e
+    provenance_tier: inspected_toc
+    sections: ["7.2.2", "7.3.2", "7.3.3", "10.1.1", "10.1.2"]
+    purpose: "Cramer-Rao Cauchy-Schwarz proof, exponential-family attainment, and asymptotic efficiency"
+  - source_id: mit-18-650-rigollet
+    provenance_tier: inspected_toc
+    sections: ["Ch. 3"]
+    purpose: "KL-divergence view of maximum likelihood and Fisher information geometry"
+
+mastery_completion_gate:
+  require_unassisted_derivations:
+    - "Score mean-zero identity and Bartlett second-derivative Fisher Information identity (with Leibniz regularity conditions)"
+    - "Cramer-Rao Lower Bound via Cauchy-Schwarz and exact attainment criterion"
+    - "Asymptotic normality sqrt(n)(theta_hat - theta_0) -> N(0, I(theta_0)^(-1)) via mean-value Taylor expansion and Slutsky"
+  require_counterexample_construction:
+    - "Parameter-dependent support boundary model violating score=0 and CRLB (Unif(0, theta) converging at rate n)"
+    - "Unbounded likelihood / non-existence in 2-component Gaussian mixture"
+  min_problems_completed:
+    foundational: 1
+    intermediate: 2
+    advanced: 2
+    exam: 1

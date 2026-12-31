@@ -1,0 +1,27 @@
+flowchart LR
+    classDef mastered fill:#d4edda,stroke:#1e7e34,color:#111,stroke-width:2px
+    classDef active fill:#cce5ff,stroke:#0056b3,color:#111,stroke-width:2px
+    classDef prior fill:#fff3cd,stroke:#b8860b,color:#111,stroke-width:1.5px
+    classDef due fill:#ffeeba,stroke:#d39e00,color:#111,stroke-width:2px
+    classDef fringe fill:#e2d9f3,stroke:#5a32a3,color:#111,stroke-width:2px
+    classDef unexplored fill:#f4f4f2,stroke:#999,color:#555
+    n_mathematics_statistics_mle["Maximum Likelihood Estimation (MLE), Consistency & Asymptotic Normality (hon)"]:::unexplored
+    n_mathematics_calculus_multivariable_taylor_hessian["Multivariable Differentiation, Jacobians, Taylor Expansions & Hessians (hon)"]:::unexplored
+    n_mathematics_probability_kl_divergence["Shannon Entropy, Kullback-Leibler Divergence & Information Inequalities (hon)"]:::unexplored
+    n_mathematics_probability_modes_of_convergence["Stochastic Convergence, LLN, CLT, Slutsky & Delta Method (hon)"]:::unexplored
+    n_mathematics_statistics_likelihood_identifiability["Parametric Models, Identifiability, Likelihood Function & Sufficiency (hon)"]:::unexplored
+    n_machine_learning_deep_learning_backprop_optimization_architectures["Autodiff, Cross-Entropy/MLE Objectives, Optimization Dynamics & Transformers/SSMs (gra)"]:::unexplored
+    n_machine_learning_probabilistic_models_latent_variables_em_vi["Latent-Variable Models, Expectation-Maximization (EM), Variational Inference & Diffusion (gra)"]:::unexplored
+    n_machine_learning_statistical_learning_theory_erm_uniform_convergence["Empirical Risk Minimization, Uniform Convergence & Rademacher/VC Bounds (hon)"]:::unexplored
+    n_mathematics_statistics_bayesian_inference_asymptotics["Bayesian Inference, Conjugate/Improper Priors, MAP & Bernstein-von Mises (hon)"]:::unexplored
+    n_mathematics_statistics_hypothesis_testing_lrt["Neyman-Pearson Lemma, Likelihood Ratio Tests, Wilks' Theorem & Bootstrap (hon)"]:::unexplored
+    n_mathematics_statistics_mle ==> n_machine_learning_deep_learning_backprop_optimization_architectures
+    n_mathematics_probability_kl_divergence ==> n_machine_learning_probabilistic_models_latent_variables_em_vi
+    n_mathematics_statistics_mle ==> n_machine_learning_probabilistic_models_latent_variables_em_vi
+    n_mathematics_statistics_mle ==> n_machine_learning_statistical_learning_theory_erm_uniform_convergence
+    n_mathematics_statistics_mle ==> n_mathematics_statistics_bayesian_inference_asymptotics
+    n_mathematics_statistics_mle ==> n_mathematics_statistics_hypothesis_testing_lrt
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_mathematics_statistics_mle
+    n_mathematics_probability_kl_divergence ==> n_mathematics_statistics_mle
+    n_mathematics_probability_modes_of_convergence ==> n_mathematics_statistics_mle
+    n_mathematics_statistics_likelihood_identifiability ==> n_mathematics_statistics_mle

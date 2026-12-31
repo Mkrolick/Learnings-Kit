@@ -1,0 +1,102 @@
+"""Central path and environment configuration for Learnings."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+ACADEMIC_LEVELS = (
+    "survey",
+    "foundational",
+    "undergraduate",
+    "honors",
+    "graduate",
+    "research",
+)
+LEVEL_RANK = {lvl: idx for idx, lvl in enumerate(ACADEMIC_LEVELS)}
+
+DIMENSIONS = (
+    "conceptual",
+    "computational",
+    "derivation",
+    "proof",
+    "application",
+    "transfer",
+)
+
+KNOWLEDGE_TYPES = (
+    "definition",
+    "theorem",
+    "proof",
+    "derivation",
+    "computational",
+    "conceptual",
+    "transfer",
+    "research",
+)
+
+MODALITY_EST_MINUTES = {
+    "definition": 2,
+    "theorem": 3,
+    "conceptual": 4,
+    "computational": 7,
+    "derivation": 10,
+    "proof": 14,
+    "transfer": 15,
+    "research": 20,
+}
+
+DAG_EDGE_TYPES = ("requires", "encompasses", "part_of")
+ALL_EDGE_TYPES = (
+    "requires",
+    "recommended",
+    "encompasses",
+    "related_to",
+    "applied_in",
+    "generalizes",
+    "special_case_of",
+    "part_of",
+)
+
+
+def repo_root() -> Path:
+    env = os.environ.get("LEARNINGS_REPO")
+    if env:
+        return Path(env).expanduser().resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+def data_root() -> Path:
+    env = os.environ.get("LEARNINGS_DATA")
+    if env:
+        p = Path(env).expanduser().resolve()
+    else:
+        p = Path.home() / "LearningsData"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def db_path() -> Path:
+    return data_root() / "state.db"
+
+
+def library_dir() -> Path:
+    p = data_root() / "library"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def board_data_dir() -> Path:
+    p = data_root() / "board"
+    (p / "active").mkdir(parents=True, exist_ok=True)
+    (p / "attempts").mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def legacy_studyboard_dir() -> Path:
+    p = Path.home() / "StudyBoard"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def studyboard_port() -> int:
+    return int(os.environ.get("STUDYBOARD_PORT", "8765"))

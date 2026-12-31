@@ -1,0 +1,37 @@
+sources:
+  - source_id: wasserman-all-of-stats-2004
+    title: "All of Statistics: A Concise Course in Statistical Inference"
+    authors: "Larry Wasserman"
+    year: 2004
+    format: pdf
+    provenance_tier: inspected_toc
+    has_text_layer: true
+    total_pdf_pages: null
+    sha256: null
+    page_offset: 0
+    academic_level: honors
+    notes: "Primary concise ML-facing spine (Ch. 4-5, 9-14, 19-21). Run `learnings ingest` with your local PDF to upgrade to inspected_full."
+  - source_id: casella-berger-2e
+    title: "Statistical Inference (2nd Edition)"
+    authors: "George Casella, Roger L. Berger"
+    year: 2002
+    format: pdf
+    provenance_tier: inspected_toc
+    has_text_layer: false
+    total_pdf_pages: null
+    sha256: null
+    page_offset: 0
+    academic_level: honors
+    notes: "Primary theorem/proof and exercise reference (Ch. 5-10). Run `learnings ingest` with your local PDF to upgrade to inspected_full."
+  - source_id: mit-18-650-rigollet
+    title: "MIT 18.650 / 18.6501 Fundamentals of Statistics Lecture Notes"
+    authors: "Philippe Rigollet"
+    year: 2018
+    format: pdf
+    provenance_tier: inspected_toc
+    has_text_layer: true
+    total_pdf_pages: null
+    sha256: null
+    page_offset: 0
+    academic_level: honors
+    notes: "Open-access MIT OpenCourseWare notes covering parametric inference, MLE asymptotics, hypothesis testing, and regression."

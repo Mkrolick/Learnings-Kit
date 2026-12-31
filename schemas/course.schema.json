@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Course Specification",
+  "type": "object",
+  "required": ["course_id", "title", "academic_level", "units", "completion_criteria"],
+  "properties": {
+    "course_id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+    "title": { "type": "string" },
+    "academic_level": { "enum": ["survey", "foundational", "undergraduate", "honors", "graduate", "research"] },
+    "benchmarks": { "type": "array", "items": { "type": "object" } },
+    "prerequisites_assumed": { "type": "array", "items": { "type": "object" } },
+    "selected_resources": { "type": "object" },
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "status": { "enum": ["planned", "active", "completed", "outlined"] }
+        }
+      }
+    },
+    "completion_criteria": { "type": "object" }
+  }
+}

@@ -1,0 +1,71 @@
+course_id: stat-ml-honors
+title: "Honors Statistical Inference and Mathematical Foundations for Machine Learning"
+academic_level: honors
+benchmarks:
+  - institution: MIT
+    course: "18.650 / 18.6501 (Fundamentals of Statistics, Rigollet)"
+  - institution: Carnegie Mellon University
+    course: "36-705 (Intermediate Statistics, Wasserman / Balakrishnan)"
+  - institution: Stanford University
+    course: "STATS 200 / STATS 300A (Theory of Statistics)"
+
+prerequisites_assumed:
+  - concept_id: mathematics.calculus.multivariable_taylor_hessian
+    min_level: honors
+  - concept_id: mathematics.linear_algebra.eigendecomposition
+    min_level: undergraduate
+  - concept_id: mathematics.probability.random_variables_moments
+    min_level: undergraduate
+
+selected_resources:
+  primary_ml_spine:
+    source_id: wasserman-all-of-stats-2004
+    chapters: "Ch. 4-5, 9-14, 19-21"
+  primary_proof_textbook:
+    source_id: casella-berger-2e
+    chapters: "Ch. 5-10"
+  open_lecture_notes:
+    source_id: mit-18-650-rigollet
+    chapters: "Ch. 2-6"
+
+units:
+  - id: "00-diagnostic-probability-bridge"
+    title: "Diagnostic Placement and Rigorous Probability Upgrade (Conditional Expectation, Jacobians, MGFs)"
+    status: active
+  - id: "01-modes-of-convergence-and-concentration"
+    title: "Stochastic Convergence, Slutsky, Delta Method, and Sub-Gaussian Concentration"
+    status: outlined
+  - id: "02-statistical-models-sufficiency-exponential-families"
+    title: "Identifiability, KL Divergence, Sufficiency, Completeness, and Exponential Families"
+    status: outlined
+  - id: "03-point-estimation-and-decision-theory"
+    title: "Decision Theory, Risk, Rao-Blackwell, Lehmann-Scheffe, and James-Stein Shrinkage"
+    status: outlined
+  - id: "04-maximum-likelihood-and-fisher-information"
+    title: "Maximum Likelihood Estimation, Fisher Information, Cramer-Rao, and Asymptotic Efficiency"
+    status: active
+  - id: "05-computational-likelihood-em-and-misspecification"
+    title: "Fisher Scoring, Latent Variables (EM / ELBO), and Misspecified Huber-White Sandwich Theory"
+    status: outlined
+  - id: "06-hypothesis-testing-and-likelihood-ratios"
+    title: "Neyman-Pearson Lemma, UMP Tests, Wilks LRT Theorem, Wald/Score Tests, and FDR"
+    status: outlined
+  - id: "07-confidence-sets-and-bootstrap"
+    title: "Test-Interval Duality, Pivots, DKW Empirical Process, and Nonparametric Bootstrap"
+    status: outlined
+  - id: "08-bayesian-inference-and-bernstein-von-mises"
+    title: "Bayesian Decision Theory, Jeffreys Priors, MAP Regularization, and Bernstein-von Mises"
+    status: outlined
+  - id: "09-linear-models-glms-and-high-dimensional-regression"
+    title: "Projection Geometry of OLS, Gauss-Markov, Exponential-Family GLMs, and Ridge/Lasso"
+    status: outlined
+  - id: "10-empirical-risk-minimization-and-generalization"
+    title: "Empirical Risk Minimization, Symmetrization, and Rademacher Complexity Bounds"
+    status: outlined
+
+completion_criteria:
+  min_concept_mastery: 4
+  proof_dimension_min: 4
+  unseen_midterm_min_score: 0.80
+  unseen_final_min_score: 0.80
+  delayed_retention_days: 21

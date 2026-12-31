@@ -1,0 +1,34 @@
+unit_id: course-id.u01
+title: "Unit Title"
+course_id: course-id
+sequence_index: 1
+academic_level: honors
+estimated_hours: 6.0
+
+prerequisites_gate:
+  - concept_id: mathematics.foundations.proof_techniques
+    required_mastery: 4
+
+target_concepts:
+  - concept_id: discipline.area.concept_slug
+    target_mastery: 4
+    required_dimensions:
+      conceptual: 4
+      computational: 4
+      derivation: 4
+      proof: 4
+
+source_mappings:
+  - source_id: textbook-id
+    provenance_tier: inspected_toc
+    sections: ["1.1-1.4"]
+    purpose: "Primary theorems and exercises (cite page numbers only once provenance_tier == inspected_full)"
+
+mastery_completion_gate:
+  require_unassisted_derivations:
+    - "Primary theorem derivation from first principles"
+  min_problems_completed:
+    foundational: 2
+    intermediate: 2
+    advanced: 1
+    exam: 1

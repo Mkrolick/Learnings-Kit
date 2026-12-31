@@ -1,0 +1,24 @@
+benchmark_id: mit-8-physics
+title: "Honors Undergraduate Physics Core"
+institution: "MIT Course 8 (8.012 / 8.022 / 8.033 / 8.04 / 8.08)"
+requirements:
+  - benchmark_course: "MIT 8.012 / 8.09 (Classical & Analytical Mechanics)"
+    concept_id: physics.classical_mechanics.newtonian_lagrangian_mechanics
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 8.022 / 8.07 (Electromagnetism)"
+    concept_id: physics.electromagnetism.maxwell_electrodynamics
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 8.03 / 8.033 (Waves & Special Relativity)"
+    concept_id: physics.waves_and_relativity.special_relativity_waves
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 8.04 / 8.05 (Quantum Physics I-II)"
+    concept_id: physics.quantum_mechanics.hilbert_space_operators
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 8.08 (Statistical Physics)"
+    concept_id: physics.statistical_mechanics.ensembles_free_energy
+    level: honors
+    min_mastery: 4

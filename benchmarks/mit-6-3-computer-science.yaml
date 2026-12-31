@@ -1,0 +1,24 @@
+benchmark_id: mit-6-3-computer-science
+title: "Honors Computer Science & Scientific Computing Core"
+institution: "MIT Course 6-3 & CMU CS Core"
+requirements:
+  - benchmark_course: "MIT 6.1200 (Math for CS)"
+    concept_id: mathematics.foundations.proof_techniques
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 6.1210 / 6.1220 (Design & Analysis of Algorithms)"
+    concept_id: computer_science.data_structures_algorithms.algorithm_design_complexity
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.335 (Numerical Methods)"
+    concept_id: computer_science.numerical_methods.numerical_linear_algebra_optimization
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 6.7900 (Machine Learning)"
+    concept_id: machine_learning.statistical_learning_theory.erm_uniform_convergence
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "Deep Learning & Self-Supervised Architectures"
+    concept_id: machine_learning.deep_learning.backprop_optimization_architectures
+    level: graduate
+    min_mastery: 4

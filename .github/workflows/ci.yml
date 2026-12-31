@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        working-directory: tools
+        run: uv sync --extra dev
+      - name: Validate knowledge graph schemas and DAG acyclicity
+        run: |
+          chmod +x bin/*
+          ./bin/learnings init
+      - name: Run symbolic SymPy verification of Unit 04 problem bank
+        run: ./tools/.venv/bin/python assessments/vault/stat-ml-honors/unit-04-verify.py
+      - name: Run end-to-end test suite (SQLite, FSRS-6+FIRe, StudyBoard v2 HTTP, MCP stdio)
+        working-directory: tools
+        run: uv run --extra dev pytest -v

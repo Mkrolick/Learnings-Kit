@@ -1,0 +1,63 @@
+flowchart LR
+    subgraph sg_computer_science["Computer Science"]
+        n_computer_science_data_structures_algorithms["Data Structures Algorithms (1)"]
+        n_computer_science_numerical_methods["Numerical Methods (1)"]
+    end
+    subgraph sg_machine_learning["Machine Learning"]
+        n_machine_learning_deep_learning["Deep Learning (1)"]
+        n_machine_learning_probabilistic_models["Probabilistic Models (1)"]
+        n_machine_learning_reinforcement_learning["Reinforcement Learning (1)"]
+        n_machine_learning_statistical_learning_theory["Statistical Learning Theory (1)"]
+    end
+    subgraph sg_mathematics["Mathematics"]
+        n_mathematics_calculus["Calculus (2)"]
+        n_mathematics_foundations["Foundations (1)"]
+        n_mathematics_linear_algebra["Linear Algebra (3)"]
+        n_mathematics_optimization["Optimization (1)"]
+        n_mathematics_probability["Probability (5)"]
+        n_mathematics_real_analysis["Real Analysis (2)"]
+        n_mathematics_statistics["Statistics (6)"]
+    end
+    subgraph sg_physics["Physics"]
+        n_physics_classical_mechanics["Classical Mechanics (1)"]
+        n_physics_electromagnetism["Electromagnetism (1)"]
+        n_physics_quantum_mechanics["Quantum Mechanics (1)"]
+        n_physics_statistical_mechanics["Statistical Mechanics (1)"]
+        n_physics_waves_and_relativity["Waves And Relativity (1)"]
+    end
+    n_mathematics_foundations --> n_computer_science_data_structures_algorithms
+    n_mathematics_probability --> n_computer_science_data_structures_algorithms
+    n_mathematics_calculus --> n_computer_science_numerical_methods
+    n_mathematics_linear_algebra --> n_computer_science_numerical_methods
+    n_computer_science_numerical_methods --> n_machine_learning_deep_learning
+    n_mathematics_optimization --> n_machine_learning_deep_learning
+    n_mathematics_statistics --> n_machine_learning_deep_learning
+    n_mathematics_probability --> n_machine_learning_probabilistic_models
+    n_mathematics_statistics --> n_machine_learning_probabilistic_models
+    n_machine_learning_deep_learning --> n_machine_learning_reinforcement_learning
+    n_mathematics_probability --> n_machine_learning_reinforcement_learning
+    n_mathematics_probability --> n_machine_learning_statistical_learning_theory
+    n_mathematics_statistics --> n_machine_learning_statistical_learning_theory
+    n_mathematics_linear_algebra --> n_mathematics_calculus
+    n_mathematics_foundations --> n_mathematics_calculus
+    n_mathematics_foundations --> n_mathematics_linear_algebra
+    n_mathematics_calculus --> n_mathematics_optimization
+    n_mathematics_linear_algebra --> n_mathematics_optimization
+    n_mathematics_optimization --> n_mathematics_probability
+    n_mathematics_calculus --> n_mathematics_probability
+    n_mathematics_foundations --> n_mathematics_probability
+    n_mathematics_calculus --> n_mathematics_real_analysis
+    n_mathematics_foundations --> n_mathematics_real_analysis
+    n_mathematics_calculus --> n_mathematics_statistics
+    n_mathematics_linear_algebra --> n_mathematics_statistics
+    n_mathematics_probability --> n_mathematics_statistics
+    n_mathematics_calculus --> n_physics_classical_mechanics
+    n_mathematics_linear_algebra --> n_physics_classical_mechanics
+    n_mathematics_calculus --> n_physics_electromagnetism
+    n_mathematics_linear_algebra --> n_physics_quantum_mechanics
+    n_mathematics_probability --> n_physics_quantum_mechanics
+    n_physics_waves_and_relativity --> n_physics_quantum_mechanics
+    n_mathematics_probability --> n_physics_statistical_mechanics
+    n_physics_classical_mechanics --> n_physics_statistical_mechanics
+    n_mathematics_calculus --> n_physics_waves_and_relativity
+    n_mathematics_linear_algebra --> n_physics_waves_and_relativity

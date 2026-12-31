@@ -1,0 +1,95 @@
+flowchart LR
+    classDef mastered fill:#d4edda,stroke:#1e7e34,color:#111,stroke-width:2px
+    classDef active fill:#cce5ff,stroke:#0056b3,color:#111,stroke-width:2px
+    classDef prior fill:#fff3cd,stroke:#b8860b,color:#111,stroke-width:1.5px
+    classDef due fill:#ffeeba,stroke:#d39e00,color:#111,stroke-width:2px
+    classDef fringe fill:#e2d9f3,stroke:#5a32a3,color:#111,stroke-width:2px
+    classDef unexplored fill:#f4f4f2,stroke:#999,color:#555
+    n_computer_science_data_structures_algorithms_algorithm_design_complexity["Data Structures, Graph/Dynamic/Randomized Algorithms & Complexity (hon)"]:::unexplored
+    n_computer_science_numerical_methods_numerical_linear_algebra_optimization["Floating-Point Stability, Conditioning & Numerical Matrix Factorizations (hon)"]:::unexplored
+    n_machine_learning_deep_learning_backprop_optimization_architectures["Autodiff, Cross-Entropy/MLE Objectives, Optimization Dynamics & Transformers/SSMs (gra)"]:::unexplored
+    n_machine_learning_probabilistic_models_latent_variables_em_vi["Latent-Variable Models, Expectation-Maximization (EM), Variational Inference & Diffusion (gra)"]:::unexplored
+    n_machine_learning_reinforcement_learning_mdps_policy_gradients["Markov Decision Processes, Bellman Operators, Policy Gradients & RLHF/RLVR (gra)"]:::unexplored
+    n_machine_learning_statistical_learning_theory_erm_uniform_convergence["Empirical Risk Minimization, Uniform Convergence & Rademacher/VC Bounds (hon)"]:::unexplored
+    n_mathematics_calculus_multivariable_taylor_hessian["Multivariable Differentiation, Jacobians, Taylor Expansions & Hessians (hon)"]:::unexplored
+    n_mathematics_calculus_single_variable_analysis["Single-Variable Limits, Differentiation & Riemann Integration (hon)"]:::unexplored
+    n_mathematics_foundations_proof_techniques["Logic, Quantifiers, Induction & Proof Construction (ready)"]:::fringe
+    n_mathematics_linear_algebra_eigendecomposition["Eigenvalues, Spectral Theorem & Positive Semidefinite Matrices (hon)"]:::unexplored
+    n_mathematics_linear_algebra_svd["Singular Value Decomposition, Pseudoinverse & Low-Rank Approximation (hon)"]:::unexplored
+    n_mathematics_linear_algebra_vector_spaces_linear_maps["Vector Spaces, Linear Transformations, Rank-Nullity & Duality (hon)"]:::unexplored
+    n_mathematics_optimization_convexity_duality["Convex Sets, Convex Functions, KKT Conditions & Lagrangian Duality (hon)"]:::unexplored
+    n_mathematics_probability_concentration_inequalities["Markov, Chebyshev, Chernoff, Sub-Gaussian & Hoeffding/Bernstein Bounds (hon)"]:::unexplored
+    n_mathematics_probability_kl_divergence["Shannon Entropy, Kullback-Leibler Divergence & Information Inequalities (hon)"]:::unexplored
+    n_mathematics_probability_modes_of_convergence["Stochastic Convergence, LLN, CLT, Slutsky & Delta Method (hon)"]:::unexplored
+    n_mathematics_probability_probability_spaces_conditional["Probability Spaces, Kolmogorov Axioms, Conditional Probability & Bayes (hon)"]:::unexplored
+    n_mathematics_probability_random_variables_moments["Random Variables, Joint Distributions, Conditional Expectation & MGFs (hon)"]:::unexplored
+    n_mathematics_real_analysis_measure_lebesgue_integration["Measure Spaces, Lebesgue Integration & Convergence Theorems (gra)"]:::unexplored
+    n_mathematics_real_analysis_metric_topology_compactness["Metric Spaces, Completeness, Compactness & Uniform Convergence (hon)"]:::unexplored
+    n_mathematics_statistics_bayesian_inference_asymptotics["Bayesian Inference, Conjugate/Improper Priors, MAP & Bernstein-von Mises (hon)"]:::unexplored
+    n_mathematics_statistics_fisher_information_crlb["Fisher Information, Bartlett Identities & Cramér-Rao Lower Bound (hon)"]:::unexplored
+    n_mathematics_statistics_hypothesis_testing_lrt["Neyman-Pearson Lemma, Likelihood Ratio Tests, Wilks' Theorem & Bootstrap (hon)"]:::unexplored
+    n_mathematics_statistics_likelihood_identifiability["Parametric Models, Identifiability, Likelihood Function & Sufficiency (hon)"]:::unexplored
+    n_mathematics_statistics_mle["Maximum Likelihood Estimation (MLE), Consistency & Asymptotic Normality (hon)"]:::unexplored
+    n_mathematics_statistics_point_estimation_decision_theory["Decision Theory, Bias-Variance, Rao-Blackwell, UMVUE & Minimaxity (hon)"]:::unexplored
+    n_physics_classical_mechanics_newtonian_lagrangian_mechanics["Newtonian, Variational & Lagrangian/Hamiltonian Mechanics (hon)"]:::unexplored
+    n_physics_electromagnetism_maxwell_electrodynamics["Electrostatics, Magnetostatics & Maxwell's Equations (hon)"]:::unexplored
+    n_physics_quantum_mechanics_hilbert_space_operators["Quantum States, Hermitian Operators, Commutators & Schrödinger Dynamics (hon)"]:::unexplored
+    n_physics_statistical_mechanics_ensembles_free_energy["Statistical Ensembles, Partition Functions, Entropy & Free Energy (hon)"]:::unexplored
+    n_physics_waves_and_relativity_special_relativity_waves["Wave Phenomena, Fourier Dispersion & Special Relativity (hon)"]:::unexplored
+    n_mathematics_foundations_proof_techniques ==> n_computer_science_data_structures_algorithms_algorithm_design_complexity
+    n_mathematics_probability_probability_spaces_conditional ==> n_computer_science_data_structures_algorithms_algorithm_design_complexity
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_computer_science_numerical_methods_numerical_linear_algebra_optimization
+    n_mathematics_linear_algebra_svd ==> n_computer_science_numerical_methods_numerical_linear_algebra_optimization
+    n_computer_science_numerical_methods_numerical_linear_algebra_optimization ==> n_machine_learning_deep_learning_backprop_optimization_architectures
+    n_mathematics_optimization_convexity_duality ==> n_machine_learning_deep_learning_backprop_optimization_architectures
+    n_mathematics_statistics_mle ==> n_machine_learning_deep_learning_backprop_optimization_architectures
+    n_mathematics_probability_kl_divergence ==> n_machine_learning_probabilistic_models_latent_variables_em_vi
+    n_mathematics_statistics_mle ==> n_machine_learning_probabilistic_models_latent_variables_em_vi
+    n_machine_learning_deep_learning_backprop_optimization_architectures ==> n_machine_learning_reinforcement_learning_mdps_policy_gradients
+    n_mathematics_probability_kl_divergence ==> n_machine_learning_reinforcement_learning_mdps_policy_gradients
+    n_mathematics_probability_random_variables_moments ==> n_machine_learning_reinforcement_learning_mdps_policy_gradients
+    n_mathematics_probability_concentration_inequalities ==> n_machine_learning_statistical_learning_theory_erm_uniform_convergence
+    n_mathematics_statistics_mle ==> n_machine_learning_statistical_learning_theory_erm_uniform_convergence
+    n_mathematics_statistics_point_estimation_decision_theory ==> n_machine_learning_statistical_learning_theory_erm_uniform_convergence
+    n_mathematics_calculus_single_variable_analysis ==> n_mathematics_calculus_multivariable_taylor_hessian
+    n_mathematics_linear_algebra_vector_spaces_linear_maps ==> n_mathematics_calculus_multivariable_taylor_hessian
+    n_mathematics_foundations_proof_techniques ==> n_mathematics_calculus_single_variable_analysis
+    n_mathematics_linear_algebra_vector_spaces_linear_maps ==> n_mathematics_linear_algebra_eigendecomposition
+    n_mathematics_linear_algebra_eigendecomposition ==> n_mathematics_linear_algebra_svd
+    n_mathematics_foundations_proof_techniques ==> n_mathematics_linear_algebra_vector_spaces_linear_maps
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_mathematics_optimization_convexity_duality
+    n_mathematics_linear_algebra_eigendecomposition ==> n_mathematics_optimization_convexity_duality
+    n_mathematics_probability_random_variables_moments ==> n_mathematics_probability_concentration_inequalities
+    n_mathematics_optimization_convexity_duality ==> n_mathematics_probability_kl_divergence
+    n_mathematics_probability_random_variables_moments ==> n_mathematics_probability_kl_divergence
+    n_mathematics_calculus_single_variable_analysis ==> n_mathematics_probability_modes_of_convergence
+    n_mathematics_probability_random_variables_moments ==> n_mathematics_probability_modes_of_convergence
+    n_mathematics_foundations_proof_techniques ==> n_mathematics_probability_probability_spaces_conditional
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_mathematics_probability_random_variables_moments
+    n_mathematics_probability_probability_spaces_conditional ==> n_mathematics_probability_random_variables_moments
+    n_mathematics_real_analysis_metric_topology_compactness ==> n_mathematics_real_analysis_measure_lebesgue_integration
+    n_mathematics_calculus_single_variable_analysis ==> n_mathematics_real_analysis_metric_topology_compactness
+    n_mathematics_foundations_proof_techniques ==> n_mathematics_real_analysis_metric_topology_compactness
+    n_mathematics_statistics_mle ==> n_mathematics_statistics_bayesian_inference_asymptotics
+    n_mathematics_statistics_point_estimation_decision_theory ==> n_mathematics_statistics_bayesian_inference_asymptotics
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_mathematics_statistics_fisher_information_crlb
+    n_mathematics_linear_algebra_eigendecomposition ==> n_mathematics_statistics_fisher_information_crlb
+    n_mathematics_statistics_likelihood_identifiability ==> n_mathematics_statistics_fisher_information_crlb
+    n_mathematics_statistics_fisher_information_crlb ==> n_mathematics_statistics_hypothesis_testing_lrt
+    n_mathematics_statistics_mle ==> n_mathematics_statistics_hypothesis_testing_lrt
+    n_mathematics_probability_random_variables_moments ==> n_mathematics_statistics_likelihood_identifiability
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_mathematics_statistics_mle
+    n_mathematics_probability_kl_divergence ==> n_mathematics_statistics_mle
+    n_mathematics_probability_modes_of_convergence ==> n_mathematics_statistics_mle
+    n_mathematics_statistics_likelihood_identifiability ==> n_mathematics_statistics_mle
+    n_mathematics_statistics_likelihood_identifiability ==> n_mathematics_statistics_point_estimation_decision_theory
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_physics_classical_mechanics_newtonian_lagrangian_mechanics
+    n_mathematics_linear_algebra_eigendecomposition ==> n_physics_classical_mechanics_newtonian_lagrangian_mechanics
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_physics_electromagnetism_maxwell_electrodynamics
+    n_mathematics_linear_algebra_eigendecomposition ==> n_physics_quantum_mechanics_hilbert_space_operators
+    n_mathematics_probability_random_variables_moments ==> n_physics_quantum_mechanics_hilbert_space_operators
+    n_physics_waves_and_relativity_special_relativity_waves ==> n_physics_quantum_mechanics_hilbert_space_operators
+    n_mathematics_probability_kl_divergence ==> n_physics_statistical_mechanics_ensembles_free_energy
+    n_physics_classical_mechanics_newtonian_lagrangian_mechanics ==> n_physics_statistical_mechanics_ensembles_free_energy
+    n_mathematics_calculus_multivariable_taylor_hessian ==> n_physics_waves_and_relativity_special_relativity_waves
+    n_mathematics_linear_algebra_vector_spaces_linear_maps ==> n_physics_waves_and_relativity_special_relativity_waves

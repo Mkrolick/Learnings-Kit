@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learnings — Knowledge Graph & Home Base</title>
+<link rel="stylesheet" href="/static/katex/katex.min.css">
+<script defer src="/static/katex/katex.min.js"></script>
+<script defer src="/static/katex/auto-render.min.js"></script>
+<style>
+  :root {
+    --bg: #f8f8f6; --panel: #ffffff; --ink: #171717; --muted: #666;
+    --line: #e2e2dc; --accent: #1d4ed8;
+    --c-mastered: #dcfce7; --s-mastered: #15803d;
+    --c-active: #dbeafe; --s-active: #1d4ed8;
+    --c-prior: #fef9c3; --s-prior: #a16207;
+    --c-due: #ffedd5; --s-due: #c2410c;
+    --c-fringe: #f3e8ff; --s-fringe: #6d28d9;
+    --c-unexp: #f3f4f6; --s-unexp: #9ca3af;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  #app { display: flex; flex-direction: column; height: 100vh; }
+  header {
+    display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  }
+  header h1 { font-size: 15.5px; margin: 0 8px 0 0; font-weight: 650; }
+  .tab, select, .btn {
+    font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .tab.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .btn-qr { margin-left: auto; background: #eff6ff; border-color: #bfdbfe; color: #1e40af; font-weight: 500; }
+  main { flex: 1; display: flex; overflow: hidden; }
+  #view-graph { flex: 1; display: flex; overflow: hidden; }
+  #graph-wrap { flex: 1; position: relative; overflow: hidden; background: #fcfcfa; }
+  #graph-svg { width: 100%; height: 100%; cursor: grab; display: block; }
+  #graph-svg:active { cursor: grabbing; }
+  #legend {
+    position: absolute; left: 12px; bottom: 12px; background: rgba(255,255,255,.94);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    display: flex; gap: 10px; flex-wrap: wrap;
+  }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
+  #inspector {
+    width: 400px; border-left: 1px solid var(--line); background: var(--panel);
+    overflow-y: auto; padding: 16px;
+  }
+  #view-pages { flex: 1; overflow-y: auto; padding: 20px 28px; display: none; max-width: 1100px; margin: 0 auto; width: 100%; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h3 { margin: 0 0 8px 0; font-size: 15px; }
+  .pill { display: inline-block; font-size: 11.5px; padding: 2px 7px; border-radius: 5px; background: #f1f5f9; color: #334155; margin-right: 5px; }
+  .bar-wrap { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin: 4px 0 8px; }
+  .bar-fill { height: 100%; background: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+  #qr-modal {
+    position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none;
+    align-items: center; justify-content: center; z-index: 20;
+  }
+  #qr-modal.open { display: flex; }
+  #qr-box { background: #fff; padding: 22px 26px; border-radius: 12px; text-align: center; max-width: 380px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+  #qr-box code { display: block; word-break: break-all; background: #f5f5f3; padding: 7px; border-radius: 6px; font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Learnings</h1>
+    <button class="tab on" data-tab="graph">Knowledge Graph</button>
+    <button class="tab" data-tab="review">Daily Queue (FSRS-6 + FIRe)</button>
+    <button class="tab" data-tab="benchmarks">Degree Benchmarks</button>
+    <button class="tab" data-tab="library">Ingested Library</button>
+    <select id="disc-filter" title="Filter discipline">
+      <option value="all">All disciplines</option>
+      <option value="mathematics">Mathematics</option>
+      <option value="physics">Physics</option>
+      <option value="computer_science">Computer Science</option>
+      <option value="machine_learning">Machine Learning</option>
+    </select>
+    <button class="btn btn-qr" id="open-qr">Pair iPad StudyBoard</button>
+  </header>
+
+  <main>
+    <div id="view-graph">
+      <div id="graph-wrap">
+        <svg id="graph-svg"></svg>
+        <div id="legend">
+          <span><i class="dot" style="background:var(--c-mastered);border:1px solid var(--s-mastered)"></i>Mastered (4-5/5)</span>
+          <span><i class="dot" style="background:var(--c-active);border:1px solid var(--s-active)"></i>Active</span>
+          <span><i class="dot" style="background:var(--c-prior);border:1px solid var(--s-prior)"></i>Prior (unverified)</span>
+          <span><i class="dot" style="background:var(--c-due);border:1px solid var(--s-due)"></i>Due review</span>
+          <span><i class="dot" style="background:var(--c-fringe);border:1px solid var(--s-fringe)"></i>Ready next (Outer Fringe)</span>
+          <span><i class="dot" style="background:var(--c-unexp);border:1px solid var(--s-unexp)"></i>Unexplored</span>
+        </div>
+      </div>
+      <aside id="inspector">
+        <div style="color:var(--muted)">Click any concept node in the graph to inspect its canonical definitions, theorems, dimensional mastery, misconceptions, and evidence log.</div>
+      </aside>
+    </div>
+
+    <div id="view-pages"></div>
+  </main>
+</div>
+
+<div id="qr-modal">
+  <div id="qr-box">
+    <h3 style="margin:0 0 8px">Open StudyBoard v2 on iPad</h3>
+    <p style="margin:0 0 12px;color:var(--muted);font-size:13px">Scan with your iPad camera on the same Wi-Fi or Tailscale network. Tap Share → Add to Home Screen for full-screen Apple Pencil mode.</p>
+    <div id="qr-img"></div>
+    <code id="qr-url"></code>
+    <div style="margin-top:14px;display:flex;gap:8px;justify-content:center">
+      <a id="open-board-tab" class="tab" target="_blank" style="text-decoration:none">Open in browser</a>
+      <button class="tab" id="close-qr">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  let TOKEN = qs.get('t') || localStorage.getItem('sb2-token') || '';
+  if (qs.get('t')) {
+    try { localStorage.setItem('sb2-token', TOKEN); } catch (e) {}
+    history.replaceState(null, '', location.pathname);
+  }
+
+  let DATA = null;
+  let currentTab = 'graph';
+  let discFilter = 'all';
+  let pan = { x: 30, y: 30, s: 0.92 };
+  let dragging = null;
+
+  const COLORS = {
+    mastered: ['#dcfce7', '#15803d'],
+    active:   ['#dbeafe', '#1d4ed8'],
+    prior:    ['#fef9c3', '#a16207'],
+    due:      ['#ffedd5', '#c2410c'],
+    fringe:   ['#f3e8ff', '#6d28d9'],
+    unexplored: ['#f3f4f6', '#9ca3af']
+  };
+
+  function renderMath(el, md) {
+    const safe = (md || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/^## (.+)$/gm, '<h4 style="margin:12px 0 4px">$1</h4>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\n/g, '<br>');
+    el.innerHTML = safe;
+    if (window.renderMathInElement) {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false }
+        ],
+        throwOnError: false
+      });
+    }
+  }
+
+  function layoutAndDrawGraph() {
+    if (!DATA) return;
+    const svg = document.getElementById('graph-svg');
+    svg.innerHTML = '';
+
+    const nodes = DATA.nodes.filter(n => discFilter === 'all' || n.discipline === discFilter);
+    const idMap = new Map(nodes.map(n => [n.concept_id, n]));
+    const reqEdges = DATA.edges.filter(e => e.rel_type === 'requires' && idMap.has(e.source_id) && idMap.has(e.target_id));
+
+    // Compute topological depth (prereq target -> dependent source)
+    const depth = new Map(nodes.map(n => [n.concept_id, 0]));
+    for (let iter = 0; iter < 12; iter++) {
+      for (const e of reqEdges) {
+        const dNext = (depth.get(e.target_id) || 0) + 1;
+        if (dNext > (depth.get(e.source_id) || 0)) depth.set(e.source_id, dNext);
+      }
+    }
+
+    const cols = new Map();
+    for (const n of nodes) {
+      const d = depth.get(n.concept_id) || 0;
+      if (!cols.has(d)) cols.set(d, []);
+      cols.get(d).push(n);
+    }
+
+    const NODE_W = 215, NODE_H = 54, GAP_X = 275, GAP_Y = 74;
+    const pos = new Map();
+    for (const [d, list] of [...cols.entries()].sort((a, b) => a[0] - b[0])) {
+      list.sort((a, b) => a.discipline.localeCompare(b.discipline) || a.area.localeCompare(b.area));
+      list.forEach((n, idx) => {
+        pos.set(n.concept_id, { x: d * GAP_X + 20, y: idx * GAP_Y + 20 });
+      });
+    }
+
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('transform', `translate(${pan.x},${pan.y}) scale(${pan.s})`);
+
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    defs.innerHTML = `<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/></marker>`;
+    svg.appendChild(defs);
+
+    for (const e of DATA.edges) {
+      if (!pos.has(e.source_id) || !pos.has(e.target_id)) continue;
+      if (!['requires', 'recommended'].includes(e.rel_type)) continue;
+      const pFrom = pos.get(e.target_id), pTo = pos.get(e.source_id);
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const x1 = pFrom.x + NODE_W, y1 = pFrom.y + NODE_H / 2;
+      const x2 = pTo.x, y2 = pTo.y + NODE_H / 2;
+      const mx = (x1 + x2) / 2;
+      path.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', e.rel_type === 'requires' ? '#94a3b8' : '#cbd5e1');
+      path.setAttribute('stroke-width', e.rel_type === 'requires' ? '1.6' : '1.2');
+      if (e.rel_type === 'recommended') path.setAttribute('stroke-dasharray', '4 3');
+      path.setAttribute('marker-end', 'url(#arr)');
+      g.appendChild(path);
+    }
+
+    for (const n of nodes) {
+      const p = pos.get(n.concept_id);
+      const [fill, stroke] = COLORS[n.state] || COLORS.unexplored;
+      const ng = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      ng.setAttribute('transform', `translate(${p.x},${p.y})`);
+      ng.style.cursor = 'pointer';
+
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('width', NODE_W); rect.setAttribute('height', NODE_H);
+      rect.setAttribute('rx', '8'); rect.setAttribute('fill', fill);
+      rect.setAttribute('stroke', stroke); rect.setAttribute('stroke-width', '1.8');
+      ng.appendChild(rect);
+
+      const t1 = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t1.setAttribute('x', '10'); t1.setAttribute('y', '21');
+      t1.setAttribute('font-size', '12.5'); t1.setAttribute('font-weight', '600'); t1.setAttribute('fill', '#111');
+      t1.textContent = n.title.length > 27 ? n.title.slice(0, 26) + '…' : n.title;
+      ng.appendChild(t1);
+
+      const t2 = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t2.setAttribute('x', '10'); t2.setAttribute('y', '40');
+      t2.setAttribute('font-size', '11'); t2.setAttribute('fill', '#475569');
+      t2.textContent = `${n.area.replace(/_/g, ' ')} · ${n.mastery}/5 (${n.default_level})`;
+      ng.appendChild(t2);
+
+      ng.onclick = (ev) => { ev.stopPropagation(); inspectNode(n); };
+      g.appendChild(ng);
+    }
+    svg.appendChild(g);
+  }
+
+  function inspectNode(n) {
+    const box = document.getElementById('inspector');
+    const dims = Object.entries(n.dimensions || {});
+    let dimHtml = '';
+    if (dims.length) {
+      dimHtml = '<div style="margin:10px 0"><strong>Dimensions</strong>' + dims.map(([k, v]) =>
+        `<div style="font-size:12px;display:flex;justify-content:space-between;margin-top:4px"><span>${k}</span><span>${v}/5</span></div>
+         <div class="bar-wrap"><div class="bar-fill" style="width:${v*20}%"></div></div>`
+      ).join('') + '</div>';
+    }
+    const mcHtml = (n.misconceptions || []).length
+      ? '<div style="margin:10px 0"><strong>Misconceptions</strong>' + n.misconceptions.map(m =>
+          `<div style="font-size:12.5px;padding:6px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;margin-top:5px">[${m.status}] ${m.description}</div>`
+        ).join('') + '</div>' : '';
+
+    const evHtml = (n.evidence || []).length
+      ? '<div style="margin:10px 0"><strong>Evidence Log</strong>' + n.evidence.map(e =>
+          `<div style="font-size:12px;color:#444;border-top:1px solid #eee;padding:5px 0">${e.old_mastery}→${e.new_mastery}/5 (${e.academic_level}): ${e.rationale}</div>`
+        ).join('') + '</div>' : '';
+
+    box.innerHTML = `
+      <div style="margin-bottom:6px"><span class="pill">${n.discipline}</span><span class="pill">${n.default_level}</span><span class="pill">${n.state}</span></div>
+      <h2 style="margin:4px 0 4px;font-size:17px">${n.title}</h2>
+      <div style="font-family:monospace;font-size:12px;color:var(--muted);margin-bottom:10px">${n.concept_id}</div>
+      <div style="font-size:13px;margin-bottom:10px">Mastery: <strong>${n.mastery}/5</strong> · Confidence: <strong>${Math.round((n.confidence||0)*100)}%</strong></div>
+      ${dimHtml}
+      ${mcHtml}
+      <div id="insp-md" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:13.5px"></div>
+      ${evHtml}
+    `;
+    renderMath(document.getElementById('insp-md'), n.summary_md);
+  }
+
+  function renderSecondaryPage() {
+    const vp = document.getElementById('view-pages');
+    if (!DATA) return;
+    if (currentTab === 'review') {
+      const rp = DATA.review_plan;
+      const rows = (rp.review_queue || []).map(i =>
+        `<tr><td><strong>${i.title}</strong><br><span style="font-size:12px;color:#666">${i.concept_id}</span></td><td>${i.knowledge_type}</td><td>${i.est_minutes} min</td><td>${Math.round(i.retrievability*100)}%</td><td>${(i.knockouts||[]).join(', ') || '—'}</td></tr>`
+      ).join('') || '<tr><td colspan="5" style="color:#666">No overdue FSRS-6 reviews right now. Ready for outer-fringe progression.</td></tr>';
+      const fringeRows = (DATA.discovery.ready_to_learn_outer_fringe || []).map(f =>
+        `<tr><td><strong>${f.title}</strong><br><span style="font-size:12px;color:#666">${f.concept_id}</span></td><td>${f.target_level}</td><td>${f.current_mastery}/5</td><td>Unlocks ${f.unlocks_count} concept(s)</td></tr>`
+      ).join('');
+      vp.innerHTML = `
+        <div class="card">
+          <h3>45-Minute FSRS-6 + FIRe Compressed Session</h3>
+          <p style="color:var(--muted);margin-top:0">Due items before FIRe compression: ${rp.total_due_before_compression} · Implicitly knocked out: ${(rp.compressed_knockouts||[]).length}</p>
+          <table><thead><tr><th>Concept</th><th>Modality</th><th>Est.</th><th>Retrievability</th><th>FIRe Knock-outs</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>
+        <div class="card">
+          <h3>Ready to Learn Next (Knowledge Space Theory Outer Fringe)</h3>
+          <table><thead><tr><th>Concept</th><th>Target Level</th><th>Current</th><th>Leverage</th></tr></thead><tbody>${fringeRows}</tbody></table>
+        </div>`;
+    } else if (currentTab === 'benchmarks') {
+      vp.innerHTML = (DATA.benchmarks || []).map(b => {
+        const s = b.summary;
+        const pct = Math.round(100 * (s.demonstrated_proficiency + 0.5 * s.prior_exposure_needs_verification) / Math.max(1, s.total_core_areas));
+        const items = b.items.map(it =>
+          `<tr><td>${it.benchmark_course || ''}</td><td><code>${it.concept_id}</code></td><td>${it.required_level} (${it.required_mastery}/5)</td><td>${it.actual_mastery}/5</td><td>${it.status.replace(/_/g, ' ')}</td></tr>`
+        ).join('');
+        return `<div class="card">
+          <h3>${b.title}</h3>
+          <div style="font-size:13px;color:var(--muted);margin-bottom:6px">${b.institution} ·Verified proficiency: ${s.demonstrated_proficiency}/${s.total_core_areas} · Prior exposure: ${s.prior_exposure_needs_verification} · Unexplored: ${s.unexplored_gaps}</div>
+          <div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div>
+          <table><thead><tr><th>Benchmark Course</th><th>Canonical Concept</th><th>Target</th><th>Actual</th><th>Status</th></tr></thead><tbody>${items}</tbody></table>
+        </div>`;
+      }).join('');
+    } else if (currentTab === 'library') {
+      const srows = (DATA.sources || []).map(s =>
+        `<tr><td><code>${s.source_id}</code></td><td><strong>${s.title}</strong><br><span style="font-size:12px;color:#666">${s.authors || ''} (${s.year || ''})</span></td><td>${s.provenance_tier}</td><td>${s.has_text_layer ? 'Digital text + LaTeX' : 'Scanned (170-DPI page render)'}</td><td>${s.total_pdf_pages || '—'} (offset ${s.page_offset >= 0 ? '+' + s.page_offset : s.page_offset})</td></tr>`
+      ).join('') || '<tr><td colspan="5">No local PDFs ingested yet. Run <code>learnings ingest ...</code>.</td></tr>';
+      vp.innerHTML = `<div class="card"><h3>Ingested Source Library & Provenance</h3><table><thead><tr><th>ID</th><th>Source</th><th>Provenance</th><th>Mode</th><th>Pages & Offset</th></tr></thead><tbody>${srows}</tbody></table></div>`;
+    }
+  }
+
+  // Pan & zoom on SVG
+  const svgEl = document.getElementById('graph-svg');
+  svgEl.addEventListener('mousedown', e => { dragging = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    pan.x = dragging.px + (e.clientX - dragging.x);
+    pan.y = dragging.py + (e.clientY - dragging.y);
+    const g = svgEl.querySelector('g');
+    if (g) g.setAttribute('transform', `translate(${pan.x},${pan.y}) scale(${pan.s})`);
+  });
+  window.addEventListener('mouseup', () => { dragging = null; });
+  svgEl.addEventListener('wheel', e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    pan.s = Math.min(2.4, Math.max(0.35, pan.s * factor));
+    const g = svgEl.querySelector('g');
+    if (g) g.setAttribute('transform', `translate(${pan.x},${pan.y}) scale(${pan.s})`);
+  }, { passive: false });
+
+  document.querySelectorAll('.tab[data-tab]').forEach(btn => btn.onclick = () => {
+    currentTab = btn.dataset.tab;
+    document.querySelectorAll('.tab[data-tab]').forEach(b => b.classList.toggle('on', b === btn));
+    document.getElementById('view-graph').style.display = currentTab === 'graph' ? 'flex' : 'none';
+    document.getElementById('view-pages').style.display = currentTab === 'graph' ? 'none' : 'block';
+    if (currentTab === 'graph') layoutAndDrawGraph(); else renderSecondaryPage();
+  });
+
+  document.getElementById('disc-filter').onchange = (e) => { discFilter = e.target.value; layoutAndDrawGraph(); };
+
+  document.getElementById('open-qr').onclick = async () => {
+    document.getElementById('qr-modal').classList.add('open');
+    if (DATA) {
+      document.getElementById('qr-url').textContent = DATA.board_url;
+      document.getElementById('open-board-tab').href = DATA.board_url;
+    }
+    const r = await fetch('/api/qr.svg', { headers: { 'x-board-key': TOKEN } });
+    if (r.ok) document.getElementById('qr-img').innerHTML = await r.text();
+  };
+  document.getElementById('close-qr').onclick = () => document.getElementById('qr-modal').classList.remove('open');
+
+  async function init() {
+    const r = await fetch('/api/explorer', { headers: { 'x-board-key': TOKEN } });
+    if (!r.ok) return;
+    DATA = await r.json();
+    layoutAndDrawGraph();
+    const mle = DATA.nodes.find(n => n.concept_id === 'mathematics.statistics.mle') || DATA.nodes[0];
+    if (mle) inspectNode(mle);
+  }
+  window.addEventListener('load', init);
+})();
+</script>
+</body>
+</html>

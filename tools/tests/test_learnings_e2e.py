@@ -1,0 +1,477 @@
+"""End-to-end unit and integration tests for Learnings (Graph, Anti-Inflation Mastery, FSRS-6+FIRe, Vault Quarantine, StudyBoard v2)."""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from learnings_tools.db import connect
+from learnings_tools.fsrs_fire import (
+    build_daily_queue,
+    fsrs_step,
+    initial_state,
+    retrievability,
+    update_schedule_with_fire,
+)
+from learnings_tools.graph import (
+    GraphValidationError,
+    compute_outer_fringe,
+    sync_graph_to_db,
+)
+from learnings_tools.mastery import (
+    checkpoint_session,
+    get_grading_rubric,
+    get_session_context,
+    override_mastery,
+    record_attempt,
+)
+from learnings_tools.rasterize import cluster_strokes, render_page_views
+
+
+@pytest.fixture()
+def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    data_dir = tmp_path / "LearningsData"
+    data_dir.mkdir()
+    monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
+    db_file = data_dir / "state.db"
+    with connect(db_file) as con:
+        sync_graph_to_db(con)
+    return db_file
+
+
+def test_graph_sync_and_cycle_detection(tmp_path: Path, isolated_db: Path) -> None:
+    with connect(isolated_db) as con:
+        n_concepts = con.execute("SELECT COUNT(*) AS n FROM concepts").fetchone()["n"]
+        assert n_concepts >= 20
+        fringe = compute_outer_fringe(con)
+        # Root concept with no prerequisites must be in the initial KST outer fringe
+        fringe_ids = {f["concept_id"] for f in fringe}
+        assert "mathematics.foundations.proof_techniques" in fringe_ids
+
+    # Build a synthetic cyclic repo and confirm sync_graph_to_db rejects the cycle
+    bad_repo = tmp_path / "bad_repo"
+    (bad_repo / "subjects" / "math" / "core").mkdir(parents=True)
+    for slug, dep in [("a", "math.core.b"), ("b", "math.core.a")]:
+        (bad_repo / "subjects" / "math" / "core" / f"{slug}.md").write_text(
+            f"""---
+concept_id: math.core.{slug}
+title: Node {slug}
+discipline: math
+area: core
+levels_available: [honors]
+default_target_level: honors
+edges:
+  requires:
+    - target: {dep}
+---
+Body.
+""",
+            encoding="utf-8",
+        )
+    with connect(tmp_path / "bad.db") as con:
+        with pytest.raises(GraphValidationError, match="Cycle detected"):
+            sync_graph_to_db(con, root=bad_repo)
+
+
+def test_anti_inflation_mastery_and_override(isolated_db: Path) -> None:
+    with connect(isolated_db) as con:
+        # 0. Failed attempt can never promote mastery even if LLM proposes 3
+        r0 = record_attempt(
+            con,
+            problem_id="stat.mle.p01",
+            concept_evaluations=[
+                {"concept_id": "statistics.mle", "academic_level": "honors", "proposed_mastery": 3}
+            ],
+            assistance_level="none",
+            outcome="incorrect",
+        )
+        assert r0["updates"][0]["new_mastery"] == 0
+
+        # 1. Walkthrough / reading can never exceed 2/5 even if LLM asks for 4/5
+        r1 = record_attempt(
+            con,
+            problem_id="stat.mle.p01",
+            concept_evaluations=[
+                {"concept_id": "statistics.mle", "academic_level": "honors", "proposed_mastery": 4}
+            ],
+            assistance_level="walkthrough",
+            outcome="correct",
+        )
+        assert r1["updates"][0]["new_mastery"] == 2
+
+        # 2. First unassisted win caps at 3/5 (requires 2+ independent checks for 4/5)
+        r2 = record_attempt(
+            con,
+            problem_id="stat.mle.p02",
+            concept_evaluations=[
+                {"concept_id": "statistics.mle", "academic_level": "honors", "proposed_mastery": 4}
+            ],
+            assistance_level="none",
+            outcome="correct",
+        )
+        assert r2["updates"][0]["new_mastery"] == 3
+        assert "requires >=2 unassisted checks" in (r2["updates"][0]["guard_note"] or "")
+
+        # 3. Second unassisted win promotes cleanly to 4/5!
+        r3 = record_attempt(
+            con,
+            problem_id="stat.mle.p03",
+            concept_evaluations=[
+                {"concept_id": "statistics.mle", "academic_level": "honors", "proposed_mastery": 4}
+            ],
+            assistance_level="none",
+            outcome="correct",
+        )
+        assert r3["updates"][0]["new_mastery"] == 4
+        assert r3["updates"][0]["independent_successes"] == 2
+
+        # 4. Manual user override logs is_user_override=1
+        ov = override_mastery(con, "statistics.mle", "honors", 3, "Want more practice on sandwich proof")
+        assert ov["new_mastery"] == 3
+        ev_row = con.execute("SELECT is_user_override FROM evidence_log WHERE evidence_id = ?", (ov["evidence_id"],)).fetchone()
+        assert ev_row["is_user_override"] == 1
+
+
+def test_fsrs6_forgetting_curve_and_fire_propagation(isolated_db: Path) -> None:
+    # At elapsed == stability, FSRS-6 retrievability must equal 0.90
+    s0, d0 = initial_state(3)
+    assert abs(retrievability(s0, s0) - 0.90) < 1e-4
+    s_recall, _, _ = fsrs_step(s0, d0, s0, 3)
+    s_lapse, _, _ = fsrs_step(s0, d0, s0, 1)
+    assert s_recall > s0
+    assert s_lapse < s0
+
+    t0 = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+    t1 = t0 + timedelta(days=3)
+
+    with connect(isolated_db) as con:
+        # Review prerequisite `mathematics.statistics.likelihood_identifiability` at t0
+        base = update_schedule_with_fire(
+            con,
+            concept_id="mathematics.statistics.likelihood_identifiability",
+            academic_level="honors",
+            knowledge_type="derivation",
+            grade=3,
+            reviewed_at=t0,
+        )
+        old_s = base["stability_days"]
+
+        # 3 days later, succeed unassisted on `mathematics.statistics.mle`, which encompasses likelihood_identifiability (w=0.85)
+        adv = update_schedule_with_fire(
+            con,
+            concept_id="mathematics.statistics.mle",
+            academic_level="honors",
+            knowledge_type="proof",
+            grade=3,
+            reviewed_at=t1,
+        )
+        prop_ids = {p["concept_id"] for p in adv["fire_propagated"]}
+        assert "mathematics.statistics.likelihood_identifiability" in prop_ids
+
+        updated_anc = con.execute(
+            "SELECT stability, implicit_credit_acc FROM fsrs_schedules WHERE concept_id = 'mathematics.statistics.likelihood_identifiability'"
+        ).fetchone()
+        assert updated_anc["stability"] > old_s
+        assert updated_anc["implicit_credit_acc"] >= 0.8
+
+        # Build queue 20 days later and check Spaced Repetition Compression
+        plan = build_daily_queue(con, available_minutes=45, now_dt=t0 + timedelta(days=20), sync_nextup=False)
+        assert plan["total_due_before_compression"] >= 2
+        assert len(plan["review_queue"]) >= 1
+
+
+def test_exam_vault_quarantine_and_checkpoint_roundtrip(isolated_db: Path) -> None:
+    with connect(isolated_db) as con:
+        ctx = get_session_context(con, course_id="stat-ml-honors", unit_id="stat-ml-honors.u04", mode="exam")
+        sid = ctx["session_id"]
+
+        # Open an in-progress exam attempt on stat.mle.e01
+        con.execute(
+            """
+            INSERT INTO problem_attempts (
+                attempt_id, session_id, problem_id, mode, status, assistance_level, outcome, started_at
+            ) VALUES ('att_exam_open', ?, 'stat.mle.e01', 'exam', 'in_progress', 'none', 'pending', '2027-01-01T00:00:00Z')
+            """,
+            (sid,),
+        )
+        denied = get_grading_rubric(con, "stat.mle.e01", reason="grade_completed", session_id=sid)
+        assert denied["allowed"] is False
+
+        # Complete exam attempt -> vault rubric unlocks!
+        record_attempt(
+            con,
+            session_id=sid,
+            problem_id="stat.mle.e01",
+            concept_evaluations=[{"concept_id": "mathematics.statistics.mle", "academic_level": "honors"}],
+            assistance_level="none",
+            outcome="correct",
+            mode="exam",
+            score_fraction=0.95,
+        )
+        allowed = get_grading_rubric(con, "stat.mle.e01", reason="grade_completed", session_id=sid)
+        assert allowed["allowed"] is True
+        assert "Gamma" in (allowed["rubric_md"] or "")
+
+        # Save compact session checkpoint and hydrate in a fresh session
+        cp = checkpoint_session(
+            con,
+            session_id=sid,
+            checkpoint_data={"covered": ["Unit 04 Exam"], "next": "Unit 05 EM"},
+            export_git_snapshot=False,
+        )
+        assert cp["bytes"] < 1500
+        resumed = get_session_context(con, course_id="stat-ml-honors")
+        assert resumed["layer_4_previous_checkpoint"]["next"] == "Unit 05 EM"
+
+
+def test_studyboard_stroke_clustering_and_rasterizer(tmp_path: Path) -> None:
+    strokes = [
+        # Cluster S1 (top equation line)
+        {"c": "#161616", "w": 2.4, "pts": [[100, 120, 0.5], [140, 122, 0.6], [180, 120, 0.5]]},
+        {"c": "#161616", "w": 2.4, "pts": [[195, 118, 0.5], [230, 121, 0.6]]},
+        # Cluster S2 (second equation line, 140px lower)
+        {"c": "#2457d6", "w": 2.4, "pts": [[105, 270, 0.5], [175, 272, 0.7]]},
+    ]
+    clusters = cluster_strokes(strokes)
+    assert len(clusters) == 2
+    assert clusters[0]["cluster_id"] == "S1"
+    assert clusters[1]["cluster_id"] == "S2"
+
+    views = render_page_views(strokes, tmp_path / "out", prefix="page-001")
+    assert views["empty"] is False
+    for key in ("full_png", "focus_png", "tutor_png"):
+        p = Path(views[key])
+        assert p.exists() and p.stat().st_size > 1000
+
+
+def test_studyboard_http_daemon_and_mcp_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from learnings_tools import studyboard_daemon, studyboard_mcp
+
+    data_dir = tmp_path / "LearningsData"
+    data_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
+
+    # Pick free ephemeral port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setenv("STUDYBOARD_PORT", str(port))
+
+    tok = studyboard_daemon.get_or_create_token()
+    studyboard_daemon.StudyBoardHandler.token = tok
+    srv = ThreadingHTTPServer(("127.0.0.1", port), studyboard_daemon.StudyBoardHandler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        pres = json.loads(
+            studyboard_mcp.present_problem(
+                problem_id="stat.mle.p02",
+                prompt_markdown_latex="Compute $I_1(\\lambda)$ for $\\operatorname{Poisson}(\\lambda)$.",
+                mode_badge="Problem Set",
+            )
+        )
+        assert pres["presented"] is True
+        base_seq = pres["baseline_submit_seq"]
+
+        # Simulate iPad tapping "Hint ?" with two equation clusters
+        strokes_payload = {
+            "intent": "hint",
+            "cur": 0,
+            "pages": [
+                [
+                    {"c": "#161616", "w": 2.4, "pts": [[80, 110, 0.6], [150, 112, 0.6]]},
+                    {"c": "#161616", "w": 2.4, "pts": [[85, 240, 0.6], [160, 242, 0.6]]},
+                ]
+            ],
+        }
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/submit",
+            data=json.dumps(strokes_payload).encode("utf-8"),
+            method="POST",
+            headers={"x-board-key": tok, "content-type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+
+        waited = json.loads(studyboard_mcp.wait_for_submission(since_seq=base_seq, timeout_seconds=5))
+        assert waited["submitted"] is True
+        last = waited["submit"]["last"]
+        assert last["intent"] == "hint"
+        assert len(last["clusters"]) == 2
+        assert Path(last["tutor_png"]).exists()
+
+        ann = json.loads(
+            studyboard_mcp.annotate_region(
+                target_cluster_or_label="S2",
+                banner_markdown_latex="Check sign of $\\ell_1''(\\lambda)$ in S2.",
+                kind="warning",
+            )
+        )
+        assert ann["annotated"] is True
+        assert ann["annotations"][0]["cluster_id"] == "S2"
+        assert len(ann["annotations"][0]["bbox"]) == 4
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_mcp_stdio_protocol_handshake() -> None:
+    import anyio
+    from mcp.client.session import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+    from learnings_tools.config import repo_root
+
+    async def _check() -> None:
+        for bin_name, expected_tool in [
+            ("learnings-mcp", "start_or_resume_session"),
+            ("studyboard-mcp", "present_problem"),
+        ]:
+            exe = repo_root() / "bin" / bin_name
+            params = StdioServerParameters(command=str(exe), args=[])
+            async with stdio_client(params) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await session.initialize()
+                    tools_res = await session.list_tools()
+                    tool_names = {t.name for t in tools_res.tools}
+                    assert expected_tool in tool_names
+
+    anyio.run(_check)
+
+
+
+def test_paper_learning_path_and_discovery(tmp_path: Path, isolated_db: Path) -> None:
+    from learnings_tools.graph import academic_discovery, create_paper_learning_path
+
+    # Copy schemas + subjects into a temp repo root so paper path writes into tmp_path
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "curricula" / "papers").mkdir(parents=True)
+
+    with connect(isolated_db) as con:
+        res = create_paper_learning_path(
+            con,
+            paper_slug="masked-diffusion-lm",
+            title="Simplified and Generalized Masked Diffusion for Discrete Data",
+            required_concepts=[
+                "machine_learning.probabilistic_models.latent_variables_em_vi",
+                "mathematics.statistics.mle",
+            ],
+            authors="Sahoo et al.",
+            root=fake_repo,
+        )
+        gaps = res["ordered_gap_concepts"]
+        # Foundational proof_techniques must come before downstream mle and latent_variables_em_vi!
+        assert gaps.index("mathematics.foundations.proof_techniques") < gaps.index("mathematics.statistics.mle")
+        assert gaps.index("mathematics.statistics.mle") < gaps.index(
+            "machine_learning.probabilistic_models.latent_variables_em_vi"
+        )
+        assert (fake_repo / "curricula" / "papers" / "masked-diffusion-lm" / "course.yaml").is_file()
+
+        disc = academic_discovery(con, days=30)
+        assert "ready_to_learn_outer_fringe" in disc
+        assert len(disc["area_coverage_and_neglected"]) >= 10
+
+
+def test_studyboard_explorer_qr_grid_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from learnings_tools import studyboard_daemon, studyboard_mcp
+
+    data_dir = tmp_path / "LearningsData"
+    data_dir.mkdir(exist_ok=True)
+    monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setenv("STUDYBOARD_PORT", str(port))
+
+    tok = studyboard_daemon.get_or_create_token()
+    studyboard_daemon.StudyBoardHandler.token = tok
+    srv = ThreadingHTTPServer(("127.0.0.1", port), studyboard_daemon.StudyBoardHandler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        # 1. Verify /api/qr.svg serves an offline SVG QR code
+        req_qr = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/qr.svg", headers={"x-board-key": tok}
+        )
+        with urllib.request.urlopen(req_qr, timeout=5) as resp:
+            svg_bytes = resp.read()
+            assert resp.status == 200
+            assert b"<svg" in svg_bytes
+
+        # 2. Verify /explorer and /api/explorer JSON graph payload
+        req_exp = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/explorer", headers={"x-board-key": tok}
+        )
+        with urllib.request.urlopen(req_exp, timeout=10) as resp:
+            exp_data = json.loads(resp.read().decode("utf-8"))
+            assert len(exp_data["nodes"]) >= 20
+            assert len(exp_data["benchmarks"]) >= 3
+
+        # 3. Present problem, submit strokes, push reference, annotate by grid cell "B2:D4", then clear and resume strokes!
+        studyboard_mcp.present_problem("stat.mle.p03", "Derive $\\hat{\\theta}_{\\mathrm{MLE}}$.")
+        studyboard_mcp.push_reference("Rayleigh Density", "$p_\\theta(x) = \\frac{2x}{\\theta}e^{-x^2/\\theta}$")
+
+        strokes_payload = {
+            "intent": "submit",
+            "note": "Check step 2",
+            "cur": 0,
+            "pages": [[{"c": "#161616", "w": 2.4, "pts": [[50, 60, 0.5], [220, 180, 0.6]]}]],
+        }
+        req_sub = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/submit",
+            data=json.dumps(strokes_payload).encode("utf-8"),
+            method="POST",
+            headers={"x-board-key": tok, "content-type": "application/json"},
+        )
+        with urllib.request.urlopen(req_sub, timeout=5) as resp:
+            assert resp.status == 200
+
+        grid_ann = json.loads(
+            studyboard_mcp.annotate_region(
+                target_cluster_or_label="B2:D4",
+                banner_markdown_latex="Inspect integral limits in B2:D4.",
+                kind="clarify",
+            )
+        )
+        assert grid_ann["annotations"][0]["cluster_id"] == "B2:D4"
+        assert len(grid_ann["annotations"][0]["bbox"]) == 4
+
+        atts = json.loads(studyboard_mcp.list_or_compare_attempts("stat.mle.p03"))
+        assert len(atts["attempts"]) == 1
+        folder = atts["attempts"][0]["folder"]
+
+        # Clear board for a new attempt, then reload previous strokes via resume_problem
+        studyboard_mcp.present_problem("stat.mle.p03", "Retry problem.", clear_board=True)
+        resumed = json.loads(studyboard_mcp.resume_problem(folder))
+        assert resumed["ok"] is True
+        assert resumed["views"]["empty"] is False
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_installer_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from learnings_tools.installer import install_into_agents
+
+    fake_home = tmp_path / "home"
+    (fake_home / ".claude").mkdir(parents=True)
+    (fake_home / ".claude.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+
+    res = install_into_agents(dry_run=False)
+    assert any("learnings-mcp" in a for a in res["actions"])
+    cfg = json.loads((fake_home / ".claude.json").read_text(encoding="utf-8"))
+    assert "learnings-mcp" in cfg["mcpServers"]
+    assert "studyboard-mcp" in cfg["mcpServers"]
+    assert (fake_home / ".claude" / "skills" / "learn" / "SKILL.md").is_file()

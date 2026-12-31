@@ -1,0 +1,48 @@
+benchmark_id: mit-18-mathematics
+title: "Honors Undergraduate Mathematics Core (Analysis, Algebra, Probability & Optimization)"
+institution: "MIT Course 18 & Harvard Math Honors Benchmark"
+requirements:
+  - benchmark_course: "Discrete & Proof Foundations"
+    concept_id: mathematics.foundations.proof_techniques
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.01A / 18.100A"
+    concept_id: mathematics.calculus.single_variable_analysis
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.022 (Multivariable Calculus)"
+    concept_id: mathematics.calculus.multivariable_taylor_hessian
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.700 / Axler Linear Algebra Done Right"
+    concept_id: mathematics.linear_algebra.vector_spaces_linear_maps
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.700 / Spectral Theory"
+    concept_id: mathematics.linear_algebra.eigendecomposition
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.065 / Numerical Linear Algebra"
+    concept_id: mathematics.linear_algebra.svd
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.100B (Rudin Real Analysis)"
+    concept_id: mathematics.real_analysis.metric_topology_compactness
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.102 / 18.125 (Measure & Integration)"
+    concept_id: mathematics.real_analysis.measure_lebesgue_integration
+    level: graduate
+    min_mastery: 4
+  - benchmark_course: "MIT 18.600"
+    concept_id: mathematics.probability.random_variables_moments
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 18.650 / 18.655"
+    concept_id: mathematics.statistics.mle
+    level: honors
+    min_mastery: 4
+  - benchmark_course: "MIT 6.7220 / Boyd Convex Optimization"
+    concept_id: mathematics.optimization.convexity_duality
+    level: honors
+    min_mastery: 4

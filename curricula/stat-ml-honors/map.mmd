@@ -1,0 +1,22 @@
+flowchart TD
+    u_00_diagnostic_probability_bridge["00. Diagnostic Placement and Rigorous Probability Upgrade (Conditional Expectation, Jacobians, MGFs)"]
+    u_01_modes_of_convergence_and_concentration["01. Stochastic Convergence, Slutsky, Delta Method, and Sub-Gaussian Concentration"]
+    u_00_diagnostic_probability_bridge --> u_01_modes_of_convergence_and_concentration
+    u_02_statistical_models_sufficiency_exponential_families["02. Identifiability, KL Divergence, Sufficiency, Completeness, and Exponential Families"]
+    u_01_modes_of_convergence_and_concentration --> u_02_statistical_models_sufficiency_exponential_families
+    u_03_point_estimation_and_decision_theory["03. Decision Theory, Risk, Rao-Blackwell, Lehmann-Scheffe, and James-Stein Shrinkage"]
+    u_02_statistical_models_sufficiency_exponential_families --> u_03_point_estimation_and_decision_theory
+    u_04_maximum_likelihood_and_fisher_information["04. Maximum Likelihood Estimation, Fisher Information, Cramer-Rao, and Asymptotic Efficiency"]
+    u_03_point_estimation_and_decision_theory --> u_04_maximum_likelihood_and_fisher_information
+    u_05_computational_likelihood_em_and_misspecification["05. Fisher Scoring, Latent Variables (EM / ELBO), and Misspecified Huber-White Sandwich Theory"]
+    u_04_maximum_likelihood_and_fisher_information --> u_05_computational_likelihood_em_and_misspecification
+    u_06_hypothesis_testing_and_likelihood_ratios["06. Neyman-Pearson Lemma, UMP Tests, Wilks LRT Theorem, Wald/Score Tests, and FDR"]
+    u_05_computational_likelihood_em_and_misspecification --> u_06_hypothesis_testing_and_likelihood_ratios
+    u_07_confidence_sets_and_bootstrap["07. Test-Interval Duality, Pivots, DKW Empirical Process, and Nonparametric Bootstrap"]
+    u_06_hypothesis_testing_and_likelihood_ratios --> u_07_confidence_sets_and_bootstrap
+    u_08_bayesian_inference_and_bernstein_von_mises["08. Bayesian Decision Theory, Jeffreys Priors, MAP Regularization, and Bernstein-von Mises"]
+    u_07_confidence_sets_and_bootstrap --> u_08_bayesian_inference_and_bernstein_von_mises
+    u_09_linear_models_glms_and_high_dimensional_regression["09. Projection Geometry of OLS, Gauss-Markov, Exponential-Family GLMs, and Ridge/Lasso"]
+    u_08_bayesian_inference_and_bernstein_von_mises --> u_09_linear_models_glms_and_high_dimensional_regression
+    u_10_empirical_risk_minimization_and_generalization["10. Empirical Risk Minimization, Symmetrization, and Rademacher Complexity Bounds"]
+    u_09_linear_models_glms_and_high_dimensional_regression --> u_10_empirical_risk_minimization_and_generalization
