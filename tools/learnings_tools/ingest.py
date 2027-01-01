@@ -471,6 +471,14 @@ def _sync_catalog_yaml(con: sqlite3.Connection) -> None:
     """Write bibliographic & provenance metadata (without private local raw contents) to resources/catalog.yaml."""
     cat_path = repo_root() / "resources" / "catalog.yaml"
     cat_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if cat_path.is_file():
+        loaded = yaml.safe_load(cat_path.read_text(encoding="utf-8")) or {}
+        if isinstance(loaded, dict):
+            for entry in loaded.get("sources") or []:
+                if isinstance(entry, dict) and entry.get("source_id"):
+                    existing_by_id[str(entry["source_id"])] = dict(entry)
+
     rows = con.execute(
         """
         SELECT source_id, title, authors, year, format, provenance_tier,
@@ -478,5 +486,8 @@ def _sync_catalog_yaml(con: sqlite3.Connection) -> None:
         FROM doc_sources ORDER BY source_id
         """
     ).fetchall()
-    doc = {"sources": [dict(r) | {"has_text_layer": bool(r["has_text_layer"])} for r in rows]}
+    merged_by_id = dict(existing_by_id)
+    for r in rows:
+        merged_by_id[str(r["source_id"])] = dict(r) | {"has_text_layer": bool(r["has_text_layer"])}
+    doc = {"sources": [merged_by_id[sid] for sid in sorted(merged_by_id)]}
     cat_path.write_text(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True), encoding="utf-8")

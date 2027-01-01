@@ -114,11 +114,14 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
             cli_src = bin_dir / cli_name
             if not cli_src.exists():
                 continue
-            if not (cli_dst.is_symlink() and cli_dst.resolve() == cli_src.resolve()):
-                if not cli_dst.exists():
-                    actions.append(f"link CLI {cli_dst} -> {cli_src}")
-                    if not dry_run:
-                        cli_dst.symlink_to(cli_src)
+            if cli_dst.is_symlink() and cli_dst.resolve() == cli_src.resolve():
+                continue
+            if cli_dst.exists() or cli_dst.is_symlink():
+                actions.append(f"skip existing CLI {cli_dst} (already present)")
+                continue
+            actions.append(f"link CLI {cli_dst} -> {cli_src}")
+            if not dry_run:
+                cli_dst.symlink_to(cli_src)
 
     servers_stdio = {
         "learnings-mcp": {"type": "stdio", "command": learnings_mcp_bin, "args": [], "env": {}},
@@ -178,17 +181,29 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
     codex_bin = shutil.which("codex")
     if codex_bin and (home / ".codex").exists():
         listed = subprocess.run([codex_bin, "mcp", "list"], capture_output=True, text=True, timeout=15, check=False)
+        if listed.returncode != 0:
+            err = (listed.stderr or listed.stdout).strip()
+            raise RuntimeError(f"codex mcp list failed (rc={listed.returncode}): {err}")
         existing_out = listed.stdout
+        codex_errors: list[str] = []
         for k, spec in servers_stdio.items():
             if k not in existing_out:
-                actions.append(f"codex: codex mcp add {k} -- {spec['command']}")
-                if not dry_run:
-                    subprocess.run(
+                if dry_run:
+                    actions.append(f"codex: codex mcp add {k} -- {spec['command']}")
+                else:
+                    proc = subprocess.run(
                         [codex_bin, "mcp", "add", k, "--", spec["command"]],
                         capture_output=True,
                         text=True,
                         timeout=20,
                         check=False,
                     )
+                    if proc.returncode == 0:
+                        actions.append(f"codex: codex mcp add {k} -- {spec['command']}")
+                    else:
+                        err = (proc.stderr or proc.stdout).strip()
+                        codex_errors.append(f"{k} (rc={proc.returncode}): {err}")
+        if codex_errors:
+            raise RuntimeError("codex mcp add failed for " + "; ".join(codex_errors))
 
     return {"dry_run": dry_run, "actions": actions or ["already configured across detected agents"]}

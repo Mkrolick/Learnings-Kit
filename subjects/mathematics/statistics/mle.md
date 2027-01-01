@@ -53,5 +53,5 @@ Let $\mathcal{P} = \{P_\theta : \theta \in \Theta\}$ be a parametric statistical
 ## Misconceptions & Counterexamples
 - **Likelihood is not a density over $\Theta$:** $\int_\Theta L_n(\theta)\,d\theta$ need not equal $1$ or even converge.
 - **Boundary-support failure of $\nabla \ell_n = 0$:** For $X_i \sim \operatorname{Unif}(0, \theta)$, $L_n(\theta) = \theta^{-n}\mathbf{1}\{X_{(n)} \le \theta\}$ is maximized at $\hat{\theta}_n = X_{(n)}$ (discontinuity boundary), converging at rate $n$ ($n(\theta - X_{(n)}) \xrightarrow{d} \operatorname{Exp}(1/\theta)$), not $\sqrt{n}$.
-- **Finite-sample bias:** Equivariance destroys unbiasedness under nonlinear transformations ($g(\hat{\theta}) \neq$ unbiased estimator of $g(\theta)$ by Jensen).
+- **Finite-sample bias:** Equivariance does not preserve unbiasedness; nonlinear transformations can introduce bias (for example, strictly convex or concave scalar maps $g(\hat{\theta})$ by Jensen's inequality).
 - **Non-existence / Unboundedness:** Two-component Gaussian mixture likelihood diverges to $+\infty$ when one component collapses onto a single sample point ($\mu_1 = X_1, \sigma_1 \to 0$).

@@ -97,6 +97,8 @@ def verify_e01_pareto_exam() -> None:
 
 
 def run_all() -> None:
+    if not __debug__:
+        raise RuntimeError("unit-04-verify.py must not run with Python optimization (-O / PYTHONOPTIMIZE)")
     verify_p01_uniform_boundary()
     verify_p02_poisson_zero_prob()
     verify_p03_weibull_reparam()

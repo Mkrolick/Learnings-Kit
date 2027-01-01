@@ -31,7 +31,7 @@ edges:
 ## Canonical Scope
 1. **Score Mean-Zero & Fisher Information Matrix:** Under regularity allowing differentiation under $\int p_\theta(x)\,d\mu(x) = 1$ (dominated derivative envelope & parameter-independent support), $\mathbb{E}_\theta[s(\theta; X)] = 0$, and
    $$I(\theta) = \operatorname{Cov}_\theta(s(\theta; X)) = \mathbb{E}_\theta\!\left[s(\theta; X)s(\theta; X)^\top\right] \succeq 0.$$
-2. **Bartlett's Second-Derivative Identity:** Under twice differentiability under the integral sign, $I(\theta) = -\mathbb{E}_\theta[\nabla_\theta^2 \log p_\theta(X)]$. Additivity for independent samples: $I_n(\theta) = n I_1(\theta)$. Reparameterization tensor rule: $I_\eta(\eta) = J^\top I_\theta(\theta) J$ where $J = \partial \theta / \partial \eta$.
+2. **Bartlett's Second-Derivative Identity:** Under twice differentiability under the integral sign, $I(\theta) = -\mathbb{E}_\theta[\nabla_\theta^2 \log p_\theta(X)]$. Additivity: $I_n(\theta) = \sum_{i=1}^n I^{(i)}(\theta)$ for independent observations, and $I_n(\theta) = n I_1(\theta)$ for i.i.d. observations. Reparameterization tensor rule: $I_\eta(\eta) = J^\top I_\theta(\theta) J$ where $J = \partial \theta / \partial \eta$.
 3. **Cramér-Rao Lower Bound (CRLB):** For any estimator $T(X)$ with finite variance and differentiable expectation $\psi(\theta) = \mathbb{E}_\theta[T(X)]$ satisfying Leibniz interchange,
    $$\operatorname{Var}_\theta(T(X)) \ge \nabla_\theta \psi(\theta)^\top I_n(\theta)^{-1} \nabla_\theta \psi(\theta)$$
    (in Loewner PSD order for vector $T$).

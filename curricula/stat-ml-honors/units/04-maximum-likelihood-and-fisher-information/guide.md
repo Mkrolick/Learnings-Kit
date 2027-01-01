@@ -7,7 +7,7 @@ Introductory statistics courses often reduce maximum likelihood to setting $\fra
 2. What is the information-theoretic lower bound on estimator variance? (Score covariance, Fisher Information $I(\theta)$, and the Cramer-Rao Lower Bound.)
 3. Why does the MLE achieve that optimal variance floor as $n \to \infty$ in smooth models? (Mean-value Taylor expansion of the score equation around $\theta_0$, CLT on the score, WLLN on the empirical Hessian, and Slutsky's theorem.)
 4. When does MLE fail? (Boundary supports such as $\operatorname{Unif}(0, \theta)$ where error scales as $O_p(n^{-1})$ instead of $O_p(n^{-1/2})$; non-identifiable models; unbounded mixture likelihoods; high-dimensional Neyman-Scott nuisance parameters where $d \asymp n$.)
-5. What happens in machine learning when the true distribution $Q$ lies outside $\mathcal{P} = \{P_\theta : \theta \in \Theta\}$? (Cross-entropy minimization converges to the KL projection $\theta^* = \arg\min_\theta D_{\mathrm{KL}}(Q \,\|\, P_\theta)$, Bartlett's identity $J(\theta^*) = K(\theta^*)$ breaks, and asymptotic variance follows the Huber-White sandwich matrix $J^{-1} K J^{-1}$.)
+5. What happens in machine learning when the true distribution $Q$ lies outside $\mathcal{P} = \{P_\theta : \theta \in \Theta\}$? (Cross-entropy minimization converges to the KL projection $\theta^* = \arg\min_\theta D_{\mathrm{KL}}(Q \,\|\, P_\theta)$, Bartlett's identity $J(\theta^*) = K(\theta^*)$ need not hold, and asymptotic variance follows the Huber-White sandwich matrix $J^{-1} K J^{-1}$.)
 
 ## 2. Notation
 

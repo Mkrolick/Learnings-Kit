@@ -466,16 +466,46 @@ def test_studyboard_explorer_qr_grid_and_resume(tmp_path: Path, monkeypatch: pyt
 
 
 def test_installer_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import yaml
+    from learnings_tools.ingest import _sync_catalog_yaml
     from learnings_tools.installer import install_into_agents
 
     fake_home = tmp_path / "home"
     (fake_home / ".claude").mkdir(parents=True)
+    (fake_home / "bin").mkdir(parents=True)
+    # Dangling symlink in ~/bin/studyboard-server must be skipped without FileExistsError
+    (fake_home / "bin" / "studyboard-server").symlink_to(tmp_path / "deleted_checkout" / "studyboard-server")
     (fake_home / ".claude.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
 
     res = install_into_agents(dry_run=False)
     assert any("learnings-mcp" in a for a in res["actions"])
+    assert any("skip existing CLI" in a for a in res["actions"])
+    assert (fake_home / "bin" / "learnings").is_symlink()
     cfg = json.loads((fake_home / ".claude.json").read_text(encoding="utf-8"))
     assert "learnings-mcp" in cfg["mcpServers"]
     assert "studyboard-mcp" in cfg["mcpServers"]
     assert (fake_home / ".claude" / "skills" / "learn" / "SKILL.md").is_file()
+
+    # Verify _sync_catalog_yaml preserves seeded catalog entries not yet present in doc_sources
+    fake_repo = tmp_path / "cat_repo"
+    (fake_repo / "resources").mkdir(parents=True)
+    (fake_repo / "resources" / "catalog.yaml").write_text(
+        yaml.safe_dump({"sources": [{"source_id": "casella-berger-2e", "title": "Statistical Inference"}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LEARNINGS_REPO", str(fake_repo))
+    with connect(tmp_path / "cat.db") as con:
+        con.execute(
+            """
+            INSERT INTO doc_sources (
+                source_id, title, authors, year, format, provenance_tier,
+                has_text_layer, total_pdf_pages, sha256, page_offset, academic_level, notes, ingested_at
+            ) VALUES ('wasserman-2004', 'All of Statistics', 'Wasserman', 2004, 'pdf', 'inspected_full',
+                      1, 450, 'abc', 17, 'honors', '', '2027-01-01T00:00:00Z')
+            """
+        )
+        _sync_catalog_yaml(con)
+    synced = yaml.safe_load((fake_repo / "resources" / "catalog.yaml").read_text(encoding="utf-8"))
+    sids = {entry["source_id"] for entry in synced["sources"]}
+    assert {"casella-berger-2e", "wasserman-2004"} <= sids
