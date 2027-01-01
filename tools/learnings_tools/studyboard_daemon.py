@@ -31,6 +31,10 @@ STATE_LOCK = threading.Lock()
 SUBMIT_COND = threading.Condition(STATE_LOCK)
 
 GRID_CELL_RE = re.compile(r"^([A-Ha-h])([1-8])(?::([A-Ha-h])([1-8]))?$")
+MAX_TUTOR_FEED = 40
+VALID_FEED_KINDS = frozenset(
+    {"problem", "feedback", "clarify", "verified", "derivation", "question", "hint", "note"}
+)
 
 
 def get_or_create_token() -> str:
@@ -107,7 +111,9 @@ def load_doc() -> dict[str, Any]:
     f = _active_dir() / "strokes.json"
     if f.exists():
         try:
-            return json.loads(f.read_text(encoding="utf-8"))
+            loaded = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return loaded
         except Exception:
             pass
     return {"rev": 0, "cur": 0, "problem_id": "scratch", "attempt_id": "att_init", "pages": [[]]}
@@ -117,7 +123,15 @@ def load_prompt_state() -> dict[str, Any]:
     f = _active_dir() / "prompt.json"
     if f.exists():
         try:
-            return json.loads(f.read_text(encoding="utf-8"))
+            loaded = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                feed = loaded.get("tutor_feed")
+                if not isinstance(feed, list):
+                    feed = []
+                loaded["tutor_feed"] = feed
+                last_seq = int(feed[-1].get("seq", 0)) if feed and isinstance(feed[-1], dict) else 0
+                loaded["feed_seq"] = max(int(loaded.get("feed_seq") or 0), last_seq)
+                return loaded
         except Exception:
             pass
     leg_p = legacy_studyboard_dir() / "prompt.txt"
@@ -130,15 +144,58 @@ def load_prompt_state() -> dict[str, Any]:
         "banner_md": "",
         "annotations": [],
         "references": [],
+        "tutor_feed": [],
+        "feed_seq": 0,
         "updated_at": time.time(),
     }
+
+
+def _append_tutor_feed(
+    prm: dict[str, Any],
+    *,
+    kind: str,
+    title: str,
+    problem_id: str,
+    markdown_latex: str,
+) -> None:
+    md = markdown_latex.strip()
+    if not md:
+        return
+    norm_kind = kind if kind in VALID_FEED_KINDS else "note"
+    norm_title = (title or "Tutor").strip()[:120] or "Tutor"
+    feed = [item for item in (prm.get("tutor_feed") or []) if isinstance(item, dict)]
+    if feed:
+        last = feed[-1]
+        if (
+            last.get("kind") == norm_kind
+            and last.get("title") == norm_title
+            and last.get("problem_id") == problem_id
+            and last.get("markdown_latex") == md
+        ):
+            return
+    last_seq = int(feed[-1].get("seq", 0)) if feed else 0
+    next_seq = max(int(prm.get("feed_seq") or 0), last_seq) + 1
+    feed.append(
+        {
+            "seq": next_seq,
+            "ts": time.time(),
+            "kind": norm_kind,
+            "title": norm_title,
+            "problem_id": problem_id,
+            "markdown_latex": md,
+        }
+    )
+    prm["feed_seq"] = next_seq
+    prm["tutor_feed"] = feed[-MAX_TUTOR_FEED:]
 
 
 def load_submit_state() -> dict[str, Any]:
     f = _active_dir() / "submit.json"
     if f.exists():
         try:
-            return json.loads(f.read_text(encoding="utf-8"))
+            loaded = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return loaded
         except Exception:
             pass
     return {"seq": 0, "last": None}
@@ -391,13 +448,29 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
     def _send_json(self, code: int, obj: Any) -> None:
         self._send_bytes(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
-    def _read_json(self, max_bytes: int = 12 * 1024 * 1024) -> dict[str, Any] | None:
-        length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0 or length > max_bytes:
+    def _read_json(
+        self,
+        max_bytes: int = 12 * 1024 * 1024,
+        *,
+        allow_empty: bool = False,
+    ) -> dict[str, Any] | None:
+        raw_hdr = self.headers.get("Content-Length")
+        if raw_hdr is None or raw_hdr.strip() == "":
+            return {} if allow_empty else None
+        try:
+            length = int(raw_hdr)
+        except ValueError:
+            return None
+        if length == 0:
+            return {} if allow_empty else None
+        if length < 0 or length > max_bytes:
             return None
         raw = self.rfile.read(length)
+        if not raw and allow_empty:
+            return {}
         try:
-            return json.loads(raw.decode("utf-8"))
+            parsed = json.loads(raw.decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
         except Exception:
             return None
 
@@ -407,7 +480,7 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
 
         if path == "/api/health":
-            return self._send_json(200, {"ok": True, "version": "2.1"})
+            return self._send_json(200, {"ok": True, "version": "2.2", "capabilities": ["tutor_feed"]})
 
         if path.startswith("/static/"):
             rel = path[len("/static/") :]
@@ -523,9 +596,41 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
             body = self._read_json()
             if not body:
                 return self._send_json(400, {"error": "invalid prompt payload"})
+            for str_key in ("problem_id", "attempt_id", "mode_badge", "prompt_md", "banner_md"):
+                if str_key in body and not isinstance(body[str_key], str):
+                    return self._send_json(400, {"error": f"invalid {str_key}"})
+            if "references" in body and (
+                not isinstance(body["references"], list)
+                or not all(isinstance(x, dict) for x in body["references"])
+            ):
+                return self._send_json(400, {"error": "invalid references"})
+            if "add_annotation" in body:
+                if not isinstance(body["add_annotation"], dict):
+                    return self._send_json(400, {"error": "invalid add_annotation"})
+                if "page" in body["add_annotation"]:
+                    try:
+                        int(body["add_annotation"]["page"])
+                    except (TypeError, ValueError):
+                        return self._send_json(400, {"error": "invalid annotation page"})
+            if "append_references" in body and (
+                not isinstance(body["append_references"], list)
+                or not all(isinstance(x, dict) for x in body["append_references"])
+            ):
+                return self._send_json(400, {"error": "invalid append_references"})
+            if "add_tutor_message" in body:
+                tmsg = body["add_tutor_message"]
+                if (
+                    not isinstance(tmsg, dict)
+                    or not isinstance(tmsg.get("content_md"), str)
+                    or not tmsg["content_md"].strip()
+                ):
+                    return self._send_json(400, {"error": "invalid add_tutor_message"})
             with STATE_LOCK:
                 prm = load_prompt_state()
                 doc = load_doc()
+                old_prompt_md = str(prm.get("prompt_md") or "").strip()
+                old_banner_md = str(prm.get("banner_md") or "").strip()
+                old_attempt_id = str(prm.get("attempt_id") or "")
 
                 if body.get("clear_board"):
                     doc = {
@@ -547,21 +652,27 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
                     doc["attempt_id"] = new_att
                     _atomic_json(_active_dir() / "strokes.json", doc)
 
+                if body.get("clear_tutor_feed"):
+                    prm["tutor_feed"] = []
+
                 annotations = list(prm.get("annotations") or [])
                 if body.get("clear_annotations") or body.get("clear_board"):
                     annotations = []
+                added_ann: dict[str, Any] | None = None
                 if "add_annotation" in body:
                     ann = dict(body["add_annotation"])
                     target = str(ann.get("target", ""))
-                    page_idx = int(ann.get("page", doc.get("cur", 0) + 1)) - 1
+                    raw_page_idx = int(ann.get("page", doc.get("cur", 0) + 1)) - 1
                     pages = doc.get("pages") or [[]]
-                    strokes = pages[max(0, min(len(pages) - 1, page_idx))]
+                    clamped_idx = max(0, min(len(pages) - 1, raw_page_idx))
+                    strokes = pages[clamped_idx]
                     bbox, label_resolved = resolve_grid_or_cluster_bbox(strokes, target)
                     if bbox is not None:
                         ann["bbox"] = bbox
                         ann["cluster_id"] = label_resolved
-                    ann["page"] = page_idx + 1
+                    ann["page"] = clamped_idx + 1
                     annotations.append(ann)
+                    added_ann = ann
 
                 if "append_references" in body:
                     refs = list(prm.get("references") or [])
@@ -572,10 +683,57 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
                     if key in body:
                         prm[key] = body[key]
                 prm["annotations"] = annotations
+
+                eff_prob = str(prm.get("problem_id") or "scratch")
+                eff_badge = str(prm.get("mode_badge") or "StudyBoard")
+                if "prompt_md" in body:
+                    new_prompt_md = str(prm.get("prompt_md") or "").strip()
+                    if new_prompt_md and (
+                        new_prompt_md != old_prompt_md
+                        or str(prm.get("attempt_id") or "") != old_attempt_id
+                        or bool(body.get("clear_board"))
+                    ):
+                        p_title = f"{eff_badge} · {eff_prob}" if eff_prob and eff_prob != "scratch" else eff_badge
+                        _append_tutor_feed(
+                            prm,
+                            kind="problem",
+                            title=p_title,
+                            problem_id=eff_prob,
+                            markdown_latex=new_prompt_md,
+                        )
+                if "banner_md" in body:
+                    new_banner_md = str(prm.get("banner_md") or "").strip()
+                    if new_banner_md and (new_banner_md != old_banner_md or added_ann is not None):
+                        if added_ann is not None:
+                            raw_kind = str(added_ann.get("kind") or "warning")
+                            f_kind = "clarify" if raw_kind == "clarify" else ("verified" if raw_kind == "verified" else "feedback")
+                            tag = str(added_ann.get("cluster_id") or added_ann.get("target") or "").strip()
+                            b_title = f"Feedback [{tag}]" if tag else "Feedback"
+                        else:
+                            f_kind = "feedback"
+                            b_title = "Feedback"
+                        _append_tutor_feed(
+                            prm,
+                            kind=f_kind,
+                            title=b_title,
+                            problem_id=eff_prob,
+                            markdown_latex=new_banner_md,
+                        )
+                if "add_tutor_message" in body:
+                    tmsg = body["add_tutor_message"]
+                    _append_tutor_feed(
+                        prm,
+                        kind=str(tmsg.get("kind") or "question"),
+                        title=str(tmsg.get("title") or "Tutor"),
+                        problem_id=eff_prob,
+                        markdown_latex=str(tmsg["content_md"]),
+                    )
+
                 prm["updated_at"] = time.time()
                 _atomic_json(_active_dir() / "prompt.json", prm)
+                feed_tail = (prm.get("tutor_feed") or [])[-1]["markdown_latex"] if prm.get("tutor_feed") else ""
                 (legacy_studyboard_dir() / "prompt.txt").write_text(
-                    prm.get("banner_md") or prm.get("prompt_md") or "", encoding="utf-8"
+                    prm.get("banner_md") or prm.get("prompt_md") or feed_tail, encoding="utf-8"
                 )
             return self._send_json(200, {"ok": True, "prompt": prm, "doc_rev": doc["rev"]})
 
@@ -588,7 +746,9 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "forbidden"})
 
         if parsed.path == "/api/resume":
-            body = self._read_json() or {}
+            body = self._read_json(allow_empty=True)
+            if body is None:
+                return self._send_json(400, {"error": "invalid JSON object payload"})
             folder = str(body.get("folder") or "")
             base_att = (board_data_dir() / "attempts").resolve()
             sf = (base_att / folder / "strokes.json").resolve()
@@ -604,7 +764,9 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "rev": saved_doc["rev"], "pages": len(saved_doc.get("pages", [[]])), "views": views})
 
         if parsed.path == "/api/submit":
-            body = self._read_json() or {}
+            body = self._read_json(allow_empty=True)
+            if body is None:
+                return self._send_json(400, {"error": "invalid JSON object payload"})
             intent = body.get("intent") if body.get("intent") in ("submit", "hint", "clarify") else "submit"
             note = str(body.get("note") or "").strip()
 

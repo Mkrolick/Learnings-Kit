@@ -349,8 +349,95 @@ def test_studyboard_http_daemon_and_mcp_roundtrip(tmp_path: Path, monkeypatch: p
         assert ann["annotations"][0]["cluster_id"] == "S2"
         assert len(ann["annotations"][0]["bbox"]) == 4
 
-        # Security regression checks: /static//etc/passwd must return 404, and non-ASCII token must return 403
+        # Live KaTeX Tutor Feed roundtrip: present_problem + annotate_region + post_tutor_note all populate tutor_feed
+        note_res = json.loads(
+            studyboard_mcp.post_tutor_note(
+                markdown_latex="What is $\\mathbb{E}[X \\mid Y]$ as a function of $Y$, and why?",
+                title="Question 1",
+                kind="question",
+            )
+        )
+        assert note_res["posted"] is True
+        assert note_res["feed_count"] == 3
+        assert note_res["feed_seq"] == 3
+
+        # Identical consecutive post_tutor_note is deduplicated
+        dup_res = json.loads(
+            studyboard_mcp.post_tutor_note(
+                markdown_latex="What is $\\mathbb{E}[X \\mid Y]$ as a function of $Y$, and why?",
+                title="Question 1",
+                kind="question",
+            )
+        )
+        assert dup_res["feed_count"] == 3
+        assert dup_res["feed_seq"] == 3
+
+        st_after = json.loads(studyboard_mcp.board_status())
+        assert st_after["tutor_feed_count"] == 3
+
+        req_state = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/state",
+            headers={"x-board-key": tok},
+        )
+        with urllib.request.urlopen(req_state, timeout=5) as resp_st:
+            raw_state = json.loads(resp_st.read().decode("utf-8"))
+        feed_entries = raw_state["prompt"]["tutor_feed"]
+        assert [e["kind"] for e in feed_entries] == ["problem", "feedback", "question"]
+        assert feed_entries[-1]["title"] == "Question 1"
+        assert "\\mathbb{E}[X \\mid Y]" in feed_entries[-1]["markdown_latex"]
+
+        # Malformed payloads on PUT /api/prompt, POST /api/submit, and POST /api/resume must return 400 without mutating state
         import urllib.error
+
+        def _fetch_board_state() -> dict[str, object]:
+            with urllib.request.urlopen(req_state, timeout=5) as r_st:
+                st_payload = json.loads(r_st.read().decode("utf-8"))
+            return {k: st_payload[k] for k in ("doc", "prompt", "submit")}
+
+        state_before_bad = _fetch_board_state()
+
+        bad_msg_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/prompt",
+            data=json.dumps({"add_tutor_message": {"title": "Empty", "content_md": "   "}}).encode("utf-8"),
+            method="PUT",
+            headers={"x-board-key": tok, "content-type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_bad_msg:
+            urllib.request.urlopen(bad_msg_req, timeout=5)
+        assert exc_bad_msg.value.code == 400
+        assert _fetch_board_state() == state_before_bad
+
+        list_body_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/prompt",
+            data=b'["not", "an", "object"]',
+            method="PUT",
+            headers={"x-board-key": tok, "content-type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_list_body:
+            urllib.request.urlopen(list_body_req, timeout=5)
+        assert exc_list_body.value.code == 400
+        assert _fetch_board_state() == state_before_bad
+
+        for post_ep in ("/api/submit", "/api/resume"):
+            bad_post_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{post_ep}",
+                data=b'["invalid"]',
+                method="POST",
+                headers={"x-board-key": tok, "content-type": "application/json"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_bad_post:
+                urllib.request.urlopen(bad_post_req, timeout=5)
+            assert exc_bad_post.value.code == 400
+            assert _fetch_board_state() == state_before_bad
+
+        # Stale pre-2.2 daemon that omits tutor_feed must raise RuntimeError rather than claiming posted=True
+        orig_api = studyboard_mcp._api
+        monkeypatch.setattr(studyboard_mcp, "_api", lambda *_a, **_kw: {"ok": True, "prompt": {}})
+        with pytest.raises(RuntimeError, match="predates Tutor Feed"):
+            studyboard_mcp.post_tutor_note("Test $x$", title="Q", kind="question")
+        monkeypatch.setattr(studyboard_mcp, "_api", orig_api)
+
+        # Security regression checks: /static//etc/passwd must return 404, and non-ASCII token must return 403
 
         with pytest.raises(urllib.error.HTTPError) as exc_static:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/static//etc/passwd", timeout=5)
@@ -382,9 +469,9 @@ def test_mcp_stdio_protocol_handshake() -> None:
     from learnings_tools.config import toolkit_root
 
     async def _check() -> None:
-        for bin_name, expected_tool in [
-            ("learnings-mcp", "start_or_resume_session"),
-            ("studyboard-mcp", "present_problem"),
+        for bin_name, expected_tools in [
+            ("learnings-mcp", {"start_or_resume_session"}),
+            ("studyboard-mcp", {"present_problem", "post_tutor_note"}),
         ]:
             exe = toolkit_root() / "bin" / bin_name
             params = StdioServerParameters(command=str(exe), args=[])
@@ -393,7 +480,7 @@ def test_mcp_stdio_protocol_handshake() -> None:
                     await session.initialize()
                     tools_res = await session.list_tools()
                     tool_names = {t.name for t in tools_res.tools}
-                    assert expected_tool in tool_names
+                    assert expected_tools <= tool_names
 
     anyio.run(_check)
 

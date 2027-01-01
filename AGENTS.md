@@ -17,3 +17,7 @@ Follow these rules whenever tutoring, generating curricula, or updating student 
 - Never invent textbook page numbers, theorem numbers, or exercises. Cite exact page or exercise numbers only for sources with `provenance_tier: inspected_full` verified through `search_library` or `render_textbook_pages`.
 - Verify generated assessment problems analytically or numerically (`assessments/vault/<course>/unit-XX-verify.py` or Lean 4) before placing them in `unseen_assessment`.
 - Keep private PDFs, raw whiteboard PNGs, and `state.db` in `~/LearningsData/` (outside Git).
+
+## 4. Math rendering across surfaces
+- In terminal chat replies, write inline math in Unicode (`𝔼[X | Y]`, `ℙ(A | B)`, `Y = X²`, `θ̂ₙ`, `√n(θ̂ₙ − θ₀) →ᵈ N(0, I(θ₀)⁻¹)`) and never emit `\(...\)` or inline `$...$` LaTeX commands. For multi-line equations in chat, follow the active terminal plugin's display format (`$$ ... $$` in Claude Code `tex-display`, ```` ```latex ```` in OpenCode `opencode-latex`) or indented Unicode in Codex CLI (never `\[...\]`, `\mathbb`, or `\mid`).
+- In Markdown files on disk (`subjects/`, `curricula/`, `assessments/`), Artifacts, and `studyboard-mcp` calls (`present_problem`, `annotate_region`, `push_reference`, `post_tutor_note`), always use standard KaTeX/LaTeX (`$...$` and `$$...$$`). Mirror diagnostic questions and multi-step derivations to `studyboard-mcp.post_tutor_note` so typeset KaTeX is always live on StudyBoard (`:8765`).

@@ -75,6 +75,7 @@ def board_status() -> str:
             "current_page": int(st["doc"].get("cur", 0)) + 1,
             "total_pages": len(st["doc"].get("pages", [[]])),
             "last_submit_seq": st["submit"].get("seq", 0),
+            "tutor_feed_count": len(st["prompt"].get("tutor_feed", [])),
         },
         indent=2,
     )
@@ -196,6 +197,47 @@ def push_reference(title: str, content_markdown_latex: str = "", image_path: str
         item["image_url"] = f"/static/{fname}"
     res = _api("/api/prompt", method="PUT", payload={"append_references": [item]})
     return json.dumps({"pushed": True, "total_references": len(res["prompt"].get("references", []))}, indent=2)
+
+
+@mcp.tool()
+def post_tutor_note(
+    markdown_latex: str,
+    title: str = "Tutor",
+    kind: str = "question",
+    clear_previous_feed: bool = False,
+) -> str:
+    """Push a KaTeX-typeset Socratic question, derivation, theorem, or hint into the live StudyBoard Tutor Feed drawer."""
+    if not isinstance(markdown_latex, str) or not markdown_latex.strip():
+        raise ValueError("markdown_latex must be a non-empty string")
+    res = _api(
+        "/api/prompt",
+        method="PUT",
+        payload={
+            "clear_tutor_feed": bool(clear_previous_feed),
+            "add_tutor_message": {
+                "title": title,
+                "content_md": markdown_latex,
+                "kind": kind,
+            },
+        },
+    )
+    prompt_out = res.get("prompt") if isinstance(res, dict) else None
+    feed = prompt_out.get("tutor_feed") if isinstance(prompt_out, dict) else None
+    feed_seq = int(prompt_out.get("feed_seq") or 0) if isinstance(prompt_out, dict) else 0
+    if not isinstance(feed, list) or not feed or feed_seq <= 0:
+        raise RuntimeError(
+            f"Running StudyBoard daemon on port {studyboard_port()} predates Tutor Feed support and did not store the note; "
+            "restart it (`pkill -f 'learnings_tools\\.studyboard_daemon|studyboard-server'` then retry) so the updated daemon starts."
+        )
+    return json.dumps(
+        {
+            "posted": True,
+            "board_url": board_url(),
+            "feed_seq": feed_seq,
+            "feed_count": len(feed),
+        },
+        indent=2,
+    )
 
 
 @mcp.tool()

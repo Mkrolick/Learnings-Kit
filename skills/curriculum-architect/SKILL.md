@@ -36,3 +36,6 @@ Build rigorous, non-duplicative academic curricula backed by `learnings-mcp`. De
 
 ## Paper-to-learning-path mode
 When given a research paper, identify its mathematical and technical prerequisites and call `learnings-mcp.build_paper_path(...)` to ingest the PDF, compute transitive prerequisite gaps against the student's mastery record, and scaffold a topologically ordered mini-curriculum under `curricula/papers/<paper_slug>/`.
+
+## Math formatting across surfaces
+Keep full standard KaTeX/LaTeX (`$...$` and `$$...$$`, such as `$\mathbb{E}[X \mid Y]$`) in all Markdown files written to disk (`subjects/`, `curricula/`, `assessments/`) and in StudyBoard MCP calls. When talking to the student in terminal chat, write inline math in plain Unicode (`𝔼[X | Y]`, `Y = X²`, `θ̂ₙ →ᵖ θ₀`) and never emit `\(...\)` or inline `$...$` backslash commands.

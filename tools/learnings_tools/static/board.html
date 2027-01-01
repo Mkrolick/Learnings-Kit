@@ -69,6 +69,14 @@
   .drawer-body { padding: 12px; overflow-y: auto; line-height: 1.45; font-size: 14px; }
   .drawer-body img { max-width: 100%; border: 1px solid #e5e5e0; border-radius: 6px; margin-top: 6px; }
   .att-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: #fafaf8; }
+  #toggle-feed.unread { border-color: var(--accent); background: #eef4ff; color: #1b44a8; font-weight: 600; }
+  .feed-card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; margin-bottom: 10px; background: #fcfcfa; -webkit-user-select: text; user-select: text; }
+  .feed-card[data-kind="problem"] { background: var(--card); border-color: #ece3b8; }
+  .feed-card[data-kind="question"], .feed-card[data-kind="clarify"] { background: #f3f8ff; border-color: #c7ddff; }
+  .feed-card[data-kind="feedback"], .feed-card[data-kind="hint"] { background: #fffaf0; border-color: #edd59e; }
+  .feed-card[data-kind="verified"] { background: #f2fbf5; border-color: #bce5c8; }
+  .feed-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 5px; gap: 8px; }
+  .feed-title { font-weight: 600; color: var(--ink); }
 </style>
 </head>
 <body>
@@ -94,6 +102,7 @@
     <button id="fit">Fit</button>
     <button id="clear">Clear</button>
     <button id="toggle-prompt">Prompt ▾</button>
+    <button id="toggle-feed">Tutor Feed</button>
     <button id="toggle-refs" style="display:none">Refs</button>
     <button id="toggle-hist">History</button>
     <span id="status">ready</span>
@@ -104,6 +113,11 @@
   </div>
   <div id="problem-card"></div>
   <div id="banner"></div>
+</div>
+
+<div id="feed-drawer" class="drawer">
+  <div class="drawer-hdr"><span>Tutor Feed (KaTeX)</span><button id="close-feed" style="padding:2px 8px">✕</button></div>
+  <div id="feed-body" class="drawer-body"></div>
 </div>
 
 <div id="ref-drawer" class="drawer">
@@ -149,7 +163,8 @@
   let tool = 'pen', color = '#161616', widthIdx = 1;
   const WIDTHS = [1.4, 2.4, 4.2], WNAMES = ['Thin', 'Med', 'Thick'];
   let penSeen = false, drawing = null, panState = null, touches = new Map();
-  let saveTimer = null, dirty = false, lastPromptTs = 0;
+  let saveTimer = null, dirty = false, lastPromptTs = -1;
+  let lastSeenFeedSeq = 0, latestFeedSeq = 0, initialSyncDone = false;
   let multiTapStart = 0, multiTapMax = 0;
 
   const curPage = () => doc.pages[doc.cur] || (doc.pages[doc.cur] = []);
@@ -159,14 +174,181 @@
   function worldToScreen(wx, wy) { const v = curView(); return [(wx - v.x) * v.s, (wy - v.y) * v.s]; }
   function screenToWorld(sx, sy) { const v = curView(); return [sx / v.s + v.x, sy / v.s + v.y]; }
 
+  function escapeHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  // Sticky math matcher anchored at the current index; disjoint backslash/char classes keep failed matches linear-time.
+  const STICKY_MATH_RE = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:\\[^\n]|[^$\\\s\n])(?:(?:\\[^\n]|[^$\\\n])*?(?:\\[^\n]|[^$\\\s\n]))?\$(?!\d)/y;
+
+  function splitFencedSegments(text, onLatexFence, onCodeFence) {
+    const lines = text.split('\n');
+    const segments = [];
+    let proseBuf = [];
+    let fenceChar = '', fenceLen = 0, fenceLang = '', fenceBuf = [];
+    const flushProse = () => {
+      if (proseBuf.length) {
+        segments.push({ block: false, text: proseBuf.join('\n') });
+        proseBuf = [];
+      }
+    };
+    for (const line of lines) {
+      if (!fenceChar) {
+        const openTick = line.match(/^[ \t]{0,3}(`{3,})([^`]*)$/);
+        const openTilde = openTick ? null : line.match(/^[ \t]{0,3}(~{3,})(.*)$/);
+        const open = openTick || openTilde;
+        if (open) {
+          flushProse();
+          fenceChar = open[1][0];
+          fenceLen = open[1].length;
+          fenceLang = ((open[2] || '').trim().split(/\s+/)[0] || '').toLowerCase();
+          fenceBuf = [];
+          continue;
+        }
+        proseBuf.push(line);
+      } else {
+        const close = line.match(/^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/);
+        if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+          const body = fenceBuf.join('\n');
+          const html = (fenceLang === 'latex' || fenceLang === 'math' || fenceLang === 'tex')
+            ? onLatexFence(body)
+            : onCodeFence(body);
+          segments.push({ block: true, html });
+          fenceChar = ''; fenceLen = 0; fenceLang = ''; fenceBuf = [];
+        } else {
+          fenceBuf.push(line);
+        }
+      }
+    }
+    if (fenceChar) {
+      segments.push({ block: true, html: onCodeFence(fenceBuf.join('\n')) });
+    } else {
+      flushProse();
+    }
+    return segments;
+  }
+
+  function tokenizeInlineCodeAndMath(text, putCode, putMath) {
+    // Pre-index maximal backtick runs by exact length and paragraph ID (blank lines separate paragraphs)
+    // so multi-line code-span lookup within a paragraph is O(1) amortized and cannot jump across blank lines.
+    const buckets = new Map();
+    const ptrs = new Map();
+    const paraAtPos = new Map();
+    const len = text.length;
+    let paraId = 0;
+    for (let k = 0; k < len; ) {
+      if (text[k] === '\n') {
+        let m = k + 1;
+        while (m < len && (text[m] === ' ' || text[m] === '\t')) m++;
+        if (m < len && text[m] === '\n') {
+          paraId++;
+          while (m < len && (text[m] === '\n' || text[m] === ' ' || text[m] === '\t')) m++;
+          k = m;
+          continue;
+        }
+      }
+      if (text[k] === '`') {
+        let r = 1;
+        while (k + r < len && text[k + r] === '`') r++;
+        let arr = buckets.get(r);
+        if (!arr) { arr = []; buckets.set(r, arr); ptrs.set(r, 0); }
+        arr.push({ pos: k, para: paraId });
+        paraAtPos.set(k, paraId);
+        k += r;
+      } else {
+        k++;
+      }
+    }
+
+    let out = '', i = 0;
+    while (i < len) {
+      const ch = text[i];
+      if (ch === '`') {
+        let n = 1;
+        while (i + n < len && text[i + n] === '`') n++;
+        const openPara = paraAtPos.get(i);
+        const arr = buckets.get(n);
+        let p = ptrs.get(n) || 0;
+        while (p < arr.length && arr[p].pos <= i) p++;
+        if (p < arr.length && arr[p].para === openPara) {
+          const closePos = arr[p].pos;
+          ptrs.set(n, p + 1);
+          const rawCode = text.slice(i + n, closePos);
+          const trimmed = (rawCode.length >= 2 && rawCode.startsWith(' ') && rawCode.endsWith(' ') && rawCode.trim())
+            ? rawCode.slice(1, -1)
+            : rawCode;
+          out += putCode('<code>' + escapeHtml(trimmed).replace(/\n/g, '<br>') + '</code>');
+          i = closePos + n;
+        } else {
+          ptrs.set(n, p);
+          out += text.slice(i, i + n);
+          i += n;
+        }
+        continue;
+      }
+      if (ch === '$' || (ch === '\\' && (text[i + 1] === '(' || text[i + 1] === '['))) {
+        STICKY_MATH_RE.lastIndex = i;
+        const m = STICKY_MATH_RE.exec(text);
+        if (m) {
+          const tok = m[0];
+          const isDisplay = tok.startsWith('$$') || tok.startsWith('\\[');
+          const inner = (tok.startsWith('$$') || tok.startsWith('\\[') || tok.startsWith('\\('))
+            ? tok.slice(2, -2)
+            : tok.slice(1, -1);
+          out += putMath(inner, isDisplay, tok);
+          i = STICKY_MATH_RE.lastIndex;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+
   function renderMathInto(el, rawMd) {
     if (!rawMd) { el.innerHTML = ''; return; }
-    const safe = rawMd.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\n/g, '<br>');
-    el.innerHTML = safe;
-    if (window.renderMathInElement) {
+    // Strip NUL so opaque NUL-delimited placeholders cannot collide with input text; normalize CRLF.
+    const clean = String(rawMd).replace(/\u0000/g, '').replace(/\r\n?/g, '\n');
+    const useDirectKatex = Boolean(window.katex && typeof window.katex.renderToString === 'function');
+
+    // Split fenced blocks out first so inline code, math, and **bold** never cross fenced block boundaries.
+    const segments = splitFencedSegments(
+      clean,
+      (latexBody) => {
+        const trimmed = latexBody.trim();
+        return useDirectKatex
+          ? window.katex.renderToString(trimmed, { displayMode: true, throwOnError: false })
+          : escapeHtml('$$\n' + trimmed + '\n$$');
+      },
+      (codeBody) => '<pre><code>' + escapeHtml(codeBody) + '</code></pre>'
+    );
+
+    const htmlParts = [];
+    for (const seg of segments) {
+      if (seg.block) {
+        htmlParts.push(seg.html);
+        continue;
+      }
+      const codeHtml = [], mathHtml = [];
+      const putCode = (htmlStr) => '\u0000C' + (codeHtml.push(htmlStr) - 1) + '\u0000';
+      const putMath = (innerTex, isDisplay, rawFallback) => {
+        const rendered = useDirectKatex
+          ? window.katex.renderToString(innerTex, { displayMode: isDisplay, throwOnError: false })
+          : escapeHtml(rawFallback);
+        return '\u0000M' + (mathHtml.push(rendered) - 1) + '\u0000';
+      };
+      let step = tokenizeInlineCodeAndMath(seg.text, putCode, putMath);
+      let segHtml = escapeHtml(step)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br>');
+      segHtml = segHtml.replace(/\u0000M(\d+)\u0000/g, (_, idx) => mathHtml[Number(idx)] || '');
+      segHtml = segHtml.replace(/\u0000C(\d+)\u0000/g, (_, idx) => codeHtml[Number(idx)] || '');
+      htmlParts.push(segHtml);
+    }
+    el.innerHTML = htmlParts.join('<br>');
+
+    if (!useDirectKatex && window.renderMathInElement) {
       window.renderMathInElement(el, {
         delimiters: [
           { left: '$$', right: '$$', display: true },
@@ -472,11 +654,28 @@
     views[doc.cur] = { x: x1 - 20 / ns, y: y1 - (topH() + 20) / ns, s: ns };
     redraw();
   };
+  function closeOtherDrawers(exceptId) {
+    for (const id of ['feed-drawer', 'ref-drawer', 'hist-drawer']) {
+      if (id !== exceptId) document.getElementById(id).classList.remove('open');
+    }
+  }
   document.getElementById('toggle-prompt').onclick = () => probEl.classList.toggle('collapsed');
-  document.getElementById('toggle-refs').onclick = () => { document.getElementById('hist-drawer').classList.remove('open'); document.getElementById('ref-drawer').classList.toggle('open'); };
+  document.getElementById('toggle-feed').onclick = () => {
+    closeOtherDrawers('feed-drawer');
+    const fd = document.getElementById('feed-drawer');
+    fd.classList.toggle('open');
+    if (fd.classList.contains('open')) {
+      lastSeenFeedSeq = latestFeedSeq;
+      document.getElementById('toggle-feed').classList.remove('unread');
+      const fb = document.getElementById('feed-body');
+      fb.scrollTop = fb.scrollHeight;
+    }
+  };
+  document.getElementById('close-feed').onclick = () => document.getElementById('feed-drawer').classList.remove('open');
+  document.getElementById('toggle-refs').onclick = () => { closeOtherDrawers('ref-drawer'); document.getElementById('ref-drawer').classList.toggle('open'); };
   document.getElementById('close-refs').onclick = () => document.getElementById('ref-drawer').classList.remove('open');
   document.getElementById('toggle-hist').onclick = () => {
-    document.getElementById('ref-drawer').classList.remove('open');
+    closeOtherDrawers('hist-drawer');
     const hd = document.getElementById('hist-drawer');
     hd.classList.toggle('open');
     if (hd.classList.contains('open')) loadHistory();
@@ -511,6 +710,66 @@
           }
           refBody.appendChild(d);
         }
+      }
+      const feed = Array.isArray(prm.tutor_feed) ? prm.tutor_feed : [];
+      const feedBtn = document.getElementById('toggle-feed');
+      const feedDrawer = document.getElementById('feed-drawer');
+      const feedBody = document.getElementById('feed-body');
+      feedBtn.textContent = feed.length ? 'Tutor Feed (' + feed.length + ')' : 'Tutor Feed';
+      const maxSeq = feed.reduce((acc, item) => Math.max(acc, (item && item.seq) || 0), 0);
+      if (!feed.length) {
+        feedBody.textContent = 'No tutor notes yet.';
+        feedBtn.classList.remove('unread');
+        lastSeenFeedSeq = maxSeq;
+      } else {
+        feedBody.innerHTML = '';
+        for (const item of feed) {
+          if (!item || typeof item !== 'object') continue;
+          const card = document.createElement('div');
+          card.className = 'feed-card';
+          card.dataset.kind = item.kind || 'note';
+          const meta = document.createElement('div');
+          meta.className = 'feed-meta';
+          const ttl = document.createElement('span');
+          ttl.className = 'feed-title';
+          ttl.textContent = item.title || 'Tutor';
+          const tsSpan = document.createElement('span');
+          tsSpan.textContent = item.ts ? new Date(item.ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+          meta.appendChild(ttl);
+          meta.appendChild(tsSpan);
+          const content = document.createElement('div');
+          renderMathInto(content, item.markdown_latex || '');
+          card.appendChild(meta);
+          card.appendChild(content);
+          feedBody.appendChild(card);
+        }
+      }
+      const isNewSeq = maxSeq > latestFeedSeq;
+      latestFeedSeq = maxSeq;
+      if (!initialSyncDone) {
+        initialSyncDone = true;
+        if (!prm.prompt_md && !prm.banner_md && feed.length) {
+          closeOtherDrawers('feed-drawer');
+          feedDrawer.classList.add('open');
+        }
+        lastSeenFeedSeq = maxSeq;
+      } else if (isNewSeq) {
+        const lastItem = feed[feed.length - 1];
+        const standaloneNote = !prm.prompt_md && !prm.banner_md && lastItem && lastItem.kind !== 'problem';
+        if (standaloneNote && !feedDrawer.classList.contains('open')) {
+          closeOtherDrawers('feed-drawer');
+          feedDrawer.classList.add('open');
+        }
+        if (feedDrawer.classList.contains('open')) {
+          lastSeenFeedSeq = maxSeq;
+          feedBtn.classList.remove('unread');
+          feedBody.scrollTop = feedBody.scrollHeight;
+        } else if (maxSeq > lastSeenFeedSeq) {
+          feedBtn.classList.add('unread');
+        }
+      }
+      if (feedDrawer.classList.contains('open')) {
+        feedBody.scrollTop = feedBody.scrollHeight;
       }
       redraw();
     }

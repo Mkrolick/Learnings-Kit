@@ -45,3 +45,8 @@ For mathematics, physics, statistics, and derivation/proof sessions:
 
 - After every completed problem or independent check, call `learnings-mcp.log_attempt_and_update_mastery(...)` and render the returned `ascii_skill_map`.
 - At unit transitions, every ~12 turns, or at session end, call `learnings-mcp.save_session_checkpoint(...)` so any fresh agent session can resume cleanly.
+
+## 5. Math rendering (terminal vs. StudyBoard KaTeX)
+
+- **Terminal chat replies:** Write inline math directly in Unicode (`𝔼[X | Y]`, `ℙ(A | B)`, `X ∈ {-2, -1, 0, 1, 2}`, `Y = X²`, `θ̂ₙ`, `√n(θ̂ₙ − θ₀) →ᵈ N(0, I(θ₀)⁻¹)`). Never emit `\(...\)` or inline `$...$` LaTeX commands in terminal prose. For multi-line equations in chat, use the active terminal plugin's display block (`$$ ... $$` for `tex-display` in Claude Code, ```` ```latex ```` for `opencode-latex` in OpenCode), or indented multi-line Unicode when no display plugin is active (such as Codex CLI, avoiding `\[...\]`, `\mathbb`, `\mid`, and `\operatorname`).
+- **StudyBoard KaTeX (`studyboard-mcp`):** Always pass full standard KaTeX/LaTeX (`$...$` and `$$...$$`, such as `$\mathbb{E}[X \mid Y]$`) to `present_problem`, `annotate_region`, `push_reference`, and `post_tutor_note`. Whenever you ask a math question or share a derivation during a session (including diagnostic or oral questions before canvas work), mirror the full LaTeX version to `studyboard-mcp.post_tutor_note(markdown_latex=..., title=..., kind="question" | "derivation" | "hint")` so the student can read crisp typeset KaTeX in the StudyBoard Tutor Feed drawer on iPad or Mac.
