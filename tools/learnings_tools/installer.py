@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .config import data_root, repo_root
+from .config import data_root, repo_root, skills_root, toolkit_root
 from .db import connect
 from .graph import generate_mermaid_map, sync_graph_to_db
 from .mastery import export_mastery_snapshot
@@ -77,14 +77,14 @@ def _atomic_write_json(path: Path, data: dict[str, Any], default_mode: int = 0o6
 def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = True) -> dict[str, Any]:
     """Link skills and register learnings-mcp + studyboard-mcp across installed coding agents."""
     home = Path.home()
-    rroot = repo_root()
-    bin_dir = rroot / "bin"
+    bin_dir = toolkit_root() / "bin"
+    sroot = skills_root()
     learnings_mcp_bin = str(bin_dir / "learnings-mcp")
     studyboard_mcp_bin = str(bin_dir / "studyboard-mcp")
 
     actions: list[str] = []
     skill_names = ["learn", "curriculum-architect"]
-    if include_socratic_tutor and (rroot / "skills" / "socratic-tutor" / "SKILL.md").exists():
+    if include_socratic_tutor and (sroot / "socratic-tutor" / "SKILL.md").exists():
         skill_names.append("socratic-tutor")
 
     # 1. Link skills into ~/.claude/skills and ~/.agents/skills (leaving pre-existing non-Learnings skills intact)
@@ -92,7 +92,7 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
         if not dry_run:
             dest_root.mkdir(parents=True, exist_ok=True)
         for sname in skill_names:
-            src = (rroot / "skills" / sname).resolve()
+            src = (sroot / sname).resolve()
             if not (src / "SKILL.md").is_file():
                 continue
             dst = dest_root / sname
@@ -106,16 +106,19 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
             if not dry_run:
                 dst.symlink_to(src)
 
-    # 2. Link CLI into ~/bin/learnings if ~/bin exists or on macOS/Linux user setup
+    # 2. Link CLIs into ~/bin/{learnings,studyboard-server} if ~/bin exists
     user_bin = home / "bin"
     if user_bin.is_dir():
-        cli_dst = user_bin / "learnings"
-        cli_src = bin_dir / "learnings"
-        if not (cli_dst.is_symlink() and cli_dst.resolve() == cli_src.resolve()):
-            if not cli_dst.exists():
-                actions.append(f"link CLI {cli_dst} -> {cli_src}")
-                if not dry_run:
-                    cli_dst.symlink_to(cli_src)
+        for cli_name in ("learnings", "studyboard-server"):
+            cli_dst = user_bin / cli_name
+            cli_src = bin_dir / cli_name
+            if not cli_src.exists():
+                continue
+            if not (cli_dst.is_symlink() and cli_dst.resolve() == cli_src.resolve()):
+                if not cli_dst.exists():
+                    actions.append(f"link CLI {cli_dst} -> {cli_src}")
+                    if not dry_run:
+                        cli_dst.symlink_to(cli_src)
 
     servers_stdio = {
         "learnings-mcp": {"type": "stdio", "command": learnings_mcp_bin, "args": [], "env": {}},

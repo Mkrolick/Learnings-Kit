@@ -58,11 +58,27 @@ ALL_EDGE_TYPES = (
 )
 
 
+def toolkit_root() -> Path:
+    """Root containing bin/ and tools/ (repo root in Learnings-Kit, scripts/learnings/ in Agent-Config)."""
+    return Path(__file__).resolve().parents[2]
+
+
+def skills_root() -> Path:
+    """Directory containing learn/ and curriculum-architect/ skills."""
+    tk = toolkit_root()
+    if (tk / "skills" / "learn" / "SKILL.md").is_file():
+        return (tk / "skills").resolve()
+    parent_skills = tk.parents[1] / "skills"
+    if (parent_skills / "learn" / "SKILL.md").is_file():
+        return parent_skills.resolve()
+    return (tk / "skills").resolve()
+
+
 def repo_root() -> Path:
     env = os.environ.get("LEARNINGS_REPO")
     if env:
         return Path(env).expanduser().resolve()
-    pkg_parent = Path(__file__).resolve().parents[2]
+    pkg_parent = toolkit_root()
     if (pkg_parent / "subjects").is_dir():
         return pkg_parent
     default_home_repo = Path.home() / "Code" / "Learnings"

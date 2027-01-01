@@ -330,14 +330,14 @@ def test_mcp_stdio_protocol_handshake() -> None:
     import anyio
     from mcp.client.session import ClientSession
     from mcp.client.stdio import StdioServerParameters, stdio_client
-    from learnings_tools.config import repo_root
+    from learnings_tools.config import toolkit_root
 
     async def _check() -> None:
         for bin_name, expected_tool in [
             ("learnings-mcp", "start_or_resume_session"),
             ("studyboard-mcp", "present_problem"),
         ]:
-            exe = repo_root() / "bin" / bin_name
+            exe = toolkit_root() / "bin" / bin_name
             params = StdioServerParameters(command=str(exe), args=[])
             async with stdio_client(params) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as session:
