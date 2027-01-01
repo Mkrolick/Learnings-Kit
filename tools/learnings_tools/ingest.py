@@ -178,6 +178,7 @@ def _ingest_pdf_locked(
     replaced_stored = False
     created_stored = False
     wrote_meta = False
+    committed = False
     doc: fitz.Document | None = None
     try:
         src_digest = sha256_file(src)
@@ -404,6 +405,7 @@ def _ingest_pdf_locked(
         wrote_meta = True
         _sync_catalog_yaml(con)
         con.commit()
+        committed = True
 
         if prev_src and not same_digest:
             for old_png in (dest_dir / "rendered").glob("*.png"):
@@ -412,6 +414,8 @@ def _ingest_pdf_locked(
                 except OSError:
                     pass
     except BaseException:
+        if committed:
+            raise
         con.rollback()
         if replaced_stored and backup_pdf is not None and backup_pdf.exists():
             try:

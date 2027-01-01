@@ -603,6 +603,7 @@ def test_installer_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         assert ing_v2["invalidated_transcriptions_retained"] == 1
         inv_row = con.execute("SELECT section, content_md FROM doc_chunks WHERE chunk_id = ?", (vlm["chunk_id"],)).fetchone()
         assert inv_row is not None and inv_row["section"].startswith("[INVALIDATED:")
+        assert inv_row["content_md"].endswith("\nVerified VLM remark")
 
         # If _sync_catalog_yaml fails during replacement, stored source.pdf and DB sha256 roll back together
         from learnings_tools import ingest as ingest_mod
