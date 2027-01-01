@@ -33,6 +33,10 @@ from learnings_tools.rasterize import cluster_strokes, render_page_views
 
 @pytest.fixture()
 def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from learnings_tools.config import repo_root
+
+    base_repo = repo_root()
+    monkeypatch.setenv("LEARNINGS_REPO", str(base_repo))
     data_dir = tmp_path / "LearningsData"
     data_dir.mkdir()
     monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))

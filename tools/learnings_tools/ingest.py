@@ -95,159 +95,161 @@ def ingest_pdf(
     active_pdf = stored_pdf if stored_pdf.exists() else src
 
     doc = fitz.open(str(active_pdf))
-    total_pages = len(doc)
-    has_text, detected_offset = detect_pdf_text_and_offset(doc)
-    final_offset = detected_offset if page_offset is None else int(page_offset)
-    toc = doc.get_toc()  # [[lvl, title, pdf_page_1based], ...]
-    ts = now_iso()
+    try:
+        total_pages = len(doc)
+        has_text, detected_offset = detect_pdf_text_and_offset(doc)
+        final_offset = detected_offset if page_offset is None else int(page_offset)
+        toc = doc.get_toc()  # [[lvl, title, pdf_page_1based], ...]
+        ts = now_iso()
 
-    con.execute(
-        """
-        INSERT INTO doc_sources (
-            source_id, title, authors, year, format, provenance_tier,
-            has_text_layer, total_pdf_pages, sha256, local_path,
-            page_offset, academic_level, notes, ingested_at
-        ) VALUES (?, ?, ?, ?, 'pdf', 'inspected_full', ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(source_id) DO UPDATE SET
-            title = excluded.title,
-            authors = excluded.authors,
-            year = excluded.year,
-            provenance_tier = 'inspected_full',
-            has_text_layer = excluded.has_text_layer,
-            total_pdf_pages = excluded.total_pdf_pages,
-            sha256 = excluded.sha256,
-            local_path = excluded.local_path,
-            page_offset = excluded.page_offset,
-            academic_level = excluded.academic_level,
-            notes = excluded.notes,
-            ingested_at = excluded.ingested_at
-        """,
-        (
-            source_id,
-            title,
-            authors,
-            year,
-            1 if has_text else 0,
-            total_pages,
-            digest,
-            str(active_pdf),
-            final_offset,
-            academic_level,
-            role_notes,
-            ts,
-        ),
-    )
-
-    # Clear old chunks for idempotent re-ingestion
-    con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
-    con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
-
-    chunks_written = 0
-
-    # Index embedded PDF bookmarks/TOC entries first (skipping dummy DJVU 'a000' or negative page markers)
-    for idx, entry in enumerate(toc):
-        lvl, heading, pdf_pg = entry[0], entry[1].strip(), int(entry[2])
-        if pdf_pg < 1 or re.fullmatch(r"[a-zA-Z]\d{3,4}", heading):
-            continue
-        printed_pg = pdf_pg - final_offset
-        cid = f"{source_id}::toc::{idx:04d}"
         con.execute(
             """
-            INSERT INTO doc_chunks (
-                chunk_id, source_id, chunk_type, label_number, chapter, section,
-                printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
-                content_md, latex_tokens
-            ) VALUES (?, ?, 'toc_entry', ?, ?, ?, ?, ?, ?, ?, ?, '')
+            INSERT INTO doc_sources (
+                source_id, title, authors, year, format, provenance_tier,
+                has_text_layer, total_pdf_pages, sha256, local_path,
+                page_offset, academic_level, notes, ingested_at
+            ) VALUES (?, ?, ?, ?, 'pdf', 'inspected_full', ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_id) DO UPDATE SET
+                title = excluded.title,
+                authors = excluded.authors,
+                year = excluded.year,
+                provenance_tier = 'inspected_full',
+                has_text_layer = excluded.has_text_layer,
+                total_pdf_pages = excluded.total_pdf_pages,
+                sha256 = excluded.sha256,
+                local_path = excluded.local_path,
+                page_offset = excluded.page_offset,
+                academic_level = excluded.academic_level,
+                notes = excluded.notes,
+                ingested_at = excluded.ingested_at
             """,
             (
-                cid,
                 source_id,
-                f"TOC-L{lvl}",
-                heading if lvl == 1 else "",
-                heading,
-                printed_pg,
-                printed_pg,
-                pdf_pg,
-                pdf_pg,
-                f"[TOC Level {lvl}] {heading} (printed p. {printed_pg}, PDF p. {pdf_pg})",
+                title,
+                authors,
+                year,
+                1 if has_text else 0,
+                total_pages,
+                digest,
+                str(active_pdf),
+                final_offset,
+                academic_level,
+                role_notes,
+                ts,
             ),
         )
-        con.execute(
-            """
-            INSERT INTO doc_chunks_fts (chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens)
-            VALUES (?, ?, ?, ?, ?, ?, '')
-            """,
-            (cid, source_id, f"TOC-L{lvl}", heading if lvl == 1 else "", heading, heading),
-        )
-        chunks_written += 1
 
-    current_chapter = ""
-    if has_text:
-        for pno in range(total_pages):
-            pdf_pg = pno + 1
-            printed_pg = pdf_pg - final_offset
-            raw_txt = doc[pno].get_text("text")
-            clean_txt = _clean_page_text(raw_txt)
-            if not clean_txt:
+        # Clear old chunks for idempotent re-ingestion
+        con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
+        con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
+
+        chunks_written = 0
+
+        # Index embedded PDF bookmarks/TOC entries first (skipping dummy DJVU 'a000' or negative page markers)
+        for idx, entry in enumerate(toc):
+            lvl, heading, pdf_pg = entry[0], entry[1].strip(), int(entry[2])
+            if pdf_pg < 1 or re.fullmatch(r"[a-zA-Z]\d{3,4}", heading):
                 continue
+            printed_pg = pdf_pg - final_offset
+            cid = f"{source_id}::toc::{idx:04d}"
+            con.execute(
+                """
+                INSERT INTO doc_chunks (
+                    chunk_id, source_id, chunk_type, label_number, chapter, section,
+                    printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
+                    content_md, latex_tokens
+                ) VALUES (?, ?, 'toc_entry', ?, ?, ?, ?, ?, ?, ?, ?, '')
+                """,
+                (
+                    cid,
+                    source_id,
+                    f"TOC-L{lvl}",
+                    heading if lvl == 1 else "",
+                    heading,
+                    printed_pg,
+                    printed_pg,
+                    pdf_pg,
+                    pdf_pg,
+                    f"[TOC Level {lvl}] {heading} (printed p. {printed_pg}, PDF p. {pdf_pg})",
+                ),
+            )
+            con.execute(
+                """
+                INSERT INTO doc_chunks_fts (chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens)
+                VALUES (?, ?, ?, ?, ?, ?, '')
+                """,
+                (cid, source_id, f"TOC-L{lvl}", heading if lvl == 1 else "", heading, heading),
+            )
+            chunks_written += 1
 
-            (dest_dir / "pages" / f"page_{pdf_pg:04d}.md").write_text(clean_txt, encoding="utf-8")
+        current_chapter = ""
+        if has_text:
+            for pno in range(total_pages):
+                pdf_pg = pno + 1
+                printed_pg = pdf_pg - final_offset
+                raw_txt = doc[pno].get_text("text")
+                clean_txt = _clean_page_text(raw_txt)
+                if not clean_txt:
+                    continue
 
-            ch_m = re.search(r"^(?:Chapter\s+\d+|^\d+\s+[A-Z][^\n]{3,60})", clean_txt, re.MULTILINE)
-            if ch_m:
-                current_chapter = ch_m.group(0).strip()[:80]
+                (dest_dir / "pages" / f"page_{pdf_pg:04d}.md").write_text(clean_txt, encoding="utf-8")
 
-            for sub_idx, seg in enumerate(_split_math_blocks(clean_txt)):
-                cid = f"{source_id}::p{pdf_pg:04d}::c{sub_idx:02d}"
-                ltoks = extract_latex_tokens(seg["text"])
-                con.execute(
-                    """
-                    INSERT INTO doc_chunks (
-                        chunk_id, source_id, chunk_type, label_number, chapter, section,
-                        printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
-                        content_md, latex_tokens
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        cid,
-                        source_id,
-                        seg["type"],
-                        seg["label"],
-                        current_chapter,
-                        seg["label"] or "",
-                        printed_pg,
-                        printed_pg,
-                        pdf_pg,
-                        pdf_pg,
-                        seg["text"],
-                        ltoks,
-                    ),
-                )
-                con.execute(
-                    """
-                    INSERT INTO doc_chunks_fts (
-                        chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (cid, source_id, seg["label"] or "", current_chapter, seg["label"] or "", seg["text"], ltoks),
-                )
-                chunks_written += 1
+                ch_m = re.search(r"^(?:Chapter\s+\d+|^\d+\s+[A-Z][^\n]{3,60})", clean_txt, re.MULTILINE)
+                if ch_m:
+                    current_chapter = ch_m.group(0).strip()[:80]
 
-    meta_out = {
-        "source_id": source_id,
-        "title": title,
-        "authors": authors,
-        "year": year,
-        "sha256": digest,
-        "total_pdf_pages": total_pages,
-        "has_text_layer": has_text,
-        "page_offset": final_offset,
-        "toc_entries": len(toc),
-        "chunks_indexed": chunks_written,
-        "ingested_at": ts,
-    }
-    (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
-    doc.close()
+                for sub_idx, seg in enumerate(_split_math_blocks(clean_txt)):
+                    cid = f"{source_id}::p{pdf_pg:04d}::c{sub_idx:02d}"
+                    ltoks = extract_latex_tokens(seg["text"])
+                    con.execute(
+                        """
+                        INSERT INTO doc_chunks (
+                            chunk_id, source_id, chunk_type, label_number, chapter, section,
+                            printed_page_start, printed_page_end, pdf_page_start, pdf_page_end,
+                            content_md, latex_tokens
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            cid,
+                            source_id,
+                            seg["type"],
+                            seg["label"],
+                            current_chapter,
+                            seg["label"] or "",
+                            printed_pg,
+                            printed_pg,
+                            pdf_pg,
+                            pdf_pg,
+                            seg["text"],
+                            ltoks,
+                        ),
+                    )
+                    con.execute(
+                        """
+                        INSERT INTO doc_chunks_fts (
+                            chunk_id, source_id, label_number, chapter, section, content_md, latex_tokens
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (cid, source_id, seg["label"] or "", current_chapter, seg["label"] or "", seg["text"], ltoks),
+                    )
+                    chunks_written += 1
+
+        meta_out = {
+            "source_id": source_id,
+            "title": title,
+            "authors": authors,
+            "year": year,
+            "sha256": digest,
+            "total_pdf_pages": total_pages,
+            "has_text_layer": has_text,
+            "page_offset": final_offset,
+            "toc_entries": len(toc),
+            "chunks_indexed": chunks_written,
+            "ingested_at": ts,
+        }
+        (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
+    finally:
+        doc.close()
 
     _sync_catalog_yaml(con)
     return meta_out
@@ -325,30 +327,32 @@ def render_source_pages(
         raise ValueError("Render at most 9 pages per call to preserve vision context hygiene.")
 
     offset = 0 if use_pdf_page_numbers else int(src["page_offset"])
-    doc = fitz.open(src["local_path"])
     out_dir = library_dir() / source_id / "rendered"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     zoom = dpi / 72.0
     mat = fitz.Matrix(zoom, zoom)
     rendered = []
-    for pg in range(printed_page_start, p_end + 1):
-        pdf_pg = pg + offset
-        if pdf_pg < 1 or pdf_pg > len(doc):
-            continue
-        printed_num = pdf_pg - int(src["page_offset"])
-        out_png = out_dir / f"pdf_{pdf_pg:04d}_printed_{printed_num:04d}.png"
-        if not out_png.exists():
-            pix = doc[pdf_pg - 1].get_pixmap(matrix=mat, alpha=False)
-            pix.save(str(out_png))
-        rendered.append(
-            {
-                "printed_page": printed_num,
-                "pdf_page": pdf_pg,
-                "png_path": str(out_png),
-            }
-        )
-    doc.close()
+    doc = fitz.open(src["local_path"])
+    try:
+        for pg in range(printed_page_start, p_end + 1):
+            pdf_pg = pg + offset
+            if pdf_pg < 1 or pdf_pg > len(doc):
+                continue
+            printed_num = pdf_pg - int(src["page_offset"])
+            out_png = out_dir / f"pdf_{pdf_pg:04d}_printed_{printed_num:04d}.png"
+            if not out_png.exists():
+                pix = doc[pdf_pg - 1].get_pixmap(matrix=mat, alpha=False)
+                pix.save(str(out_png))
+            rendered.append(
+                {
+                    "printed_page": printed_num,
+                    "pdf_page": pdf_pg,
+                    "png_path": str(out_png),
+                }
+            )
+    finally:
+        doc.close()
     return {
         "source_id": source_id,
         "title": src["title"],

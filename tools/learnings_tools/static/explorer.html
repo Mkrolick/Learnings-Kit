@@ -142,6 +142,8 @@
     unexplored: ['#f3f4f6', '#9ca3af']
   };
 
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
   function renderMath(el, md) {
     const safe = (md || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/^## (.+)$/gm, '<h4 style="margin:12px 0 4px">$1</h4>')
@@ -255,25 +257,25 @@
     let dimHtml = '';
     if (dims.length) {
       dimHtml = '<div style="margin:10px 0"><strong>Dimensions</strong>' + dims.map(([k, v]) =>
-        `<div style="font-size:12px;display:flex;justify-content:space-between;margin-top:4px"><span>${k}</span><span>${v}/5</span></div>
-         <div class="bar-wrap"><div class="bar-fill" style="width:${v*20}%"></div></div>`
+        `<div style="font-size:12px;display:flex;justify-content:space-between;margin-top:4px"><span>${esc(k)}</span><span>${esc(v)}/5</span></div>
+         <div class="bar-wrap"><div class="bar-fill" style="width:${Number(v)*20}%"></div></div>`
       ).join('') + '</div>';
     }
     const mcHtml = (n.misconceptions || []).length
       ? '<div style="margin:10px 0"><strong>Misconceptions</strong>' + n.misconceptions.map(m =>
-          `<div style="font-size:12.5px;padding:6px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;margin-top:5px">[${m.status}] ${m.description}</div>`
+          `<div style="font-size:12.5px;padding:6px;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;margin-top:5px">[${esc(m.status)}] ${esc(m.description)}</div>`
         ).join('') + '</div>' : '';
 
     const evHtml = (n.evidence || []).length
       ? '<div style="margin:10px 0"><strong>Evidence Log</strong>' + n.evidence.map(e =>
-          `<div style="font-size:12px;color:#444;border-top:1px solid #eee;padding:5px 0">${e.old_mastery}→${e.new_mastery}/5 (${e.academic_level}): ${e.rationale}</div>`
+          `<div style="font-size:12px;color:#444;border-top:1px solid #eee;padding:5px 0">${esc(e.old_mastery)}→${esc(e.new_mastery)}/5 (${esc(e.academic_level)}): ${esc(e.rationale)}</div>`
         ).join('') + '</div>' : '';
 
     box.innerHTML = `
-      <div style="margin-bottom:6px"><span class="pill">${n.discipline}</span><span class="pill">${n.default_level}</span><span class="pill">${n.state}</span></div>
-      <h2 style="margin:4px 0 4px;font-size:17px">${n.title}</h2>
-      <div style="font-family:monospace;font-size:12px;color:var(--muted);margin-bottom:10px">${n.concept_id}</div>
-      <div style="font-size:13px;margin-bottom:10px">Mastery: <strong>${n.mastery}/5</strong> · Confidence: <strong>${Math.round((n.confidence||0)*100)}%</strong></div>
+      <div style="margin-bottom:6px"><span class="pill">${esc(n.discipline)}</span><span class="pill">${esc(n.default_level)}</span><span class="pill">${esc(n.state)}</span></div>
+      <h2 style="margin:4px 0 4px;font-size:17px">${esc(n.title)}</h2>
+      <div style="font-family:monospace;font-size:12px;color:var(--muted);margin-bottom:10px">${esc(n.concept_id)}</div>
+      <div style="font-size:13px;margin-bottom:10px">Mastery: <strong>${esc(n.mastery)}/5</strong> · Confidence: <strong>${Math.round((n.confidence||0)*100)}%</strong></div>
       ${dimHtml}
       ${mcHtml}
       <div id="insp-md" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:13.5px"></div>
@@ -288,15 +290,15 @@
     if (currentTab === 'review') {
       const rp = DATA.review_plan;
       const rows = (rp.review_queue || []).map(i =>
-        `<tr><td><strong>${i.title}</strong><br><span style="font-size:12px;color:#666">${i.concept_id}</span></td><td>${i.knowledge_type}</td><td>${i.est_minutes} min</td><td>${Math.round(i.retrievability*100)}%</td><td>${(i.knockouts||[]).join(', ') || '—'}</td></tr>`
+        `<tr><td><strong>${esc(i.title)}</strong><br><span style="font-size:12px;color:#666">${esc(i.concept_id)}</span></td><td>${esc(i.knowledge_type)}</td><td>${esc(i.est_minutes)} min</td><td>${Math.round(i.retrievability*100)}%</td><td>${esc((i.knockouts||[]).join(', ') || '—')}</td></tr>`
       ).join('') || '<tr><td colspan="5" style="color:#666">No overdue FSRS-6 reviews right now. Ready for outer-fringe progression.</td></tr>';
       const fringeRows = (DATA.discovery.ready_to_learn_outer_fringe || []).map(f =>
-        `<tr><td><strong>${f.title}</strong><br><span style="font-size:12px;color:#666">${f.concept_id}</span></td><td>${f.target_level}</td><td>${f.current_mastery}/5</td><td>Unlocks ${f.unlocks_count} concept(s)</td></tr>`
+        `<tr><td><strong>${esc(f.title)}</strong><br><span style="font-size:12px;color:#666">${esc(f.concept_id)}</span></td><td>${esc(f.target_level)}</td><td>${esc(f.current_mastery)}/5</td><td>Unlocks ${esc(f.unlocks_count)} concept(s)</td></tr>`
       ).join('');
       vp.innerHTML = `
         <div class="card">
           <h3>45-Minute FSRS-6 + FIRe Compressed Session</h3>
-          <p style="color:var(--muted);margin-top:0">Due items before FIRe compression: ${rp.total_due_before_compression} · Implicitly knocked out: ${(rp.compressed_knockouts||[]).length}</p>
+          <p style="color:var(--muted);margin-top:0">Due items before FIRe compression: ${esc(rp.total_due_before_compression)} · Implicitly knocked out: ${esc((rp.compressed_knockouts||[]).length)}</p>
           <table><thead><tr><th>Concept</th><th>Modality</th><th>Est.</th><th>Retrievability</th><th>FIRe Knock-outs</th></tr></thead><tbody>${rows}</tbody></table>
         </div>
         <div class="card">
@@ -308,18 +310,18 @@
         const s = b.summary;
         const pct = Math.round(100 * (s.demonstrated_proficiency + 0.5 * s.prior_exposure_needs_verification) / Math.max(1, s.total_core_areas));
         const items = b.items.map(it =>
-          `<tr><td>${it.benchmark_course || ''}</td><td><code>${it.concept_id}</code></td><td>${it.required_level} (${it.required_mastery}/5)</td><td>${it.actual_mastery}/5</td><td>${it.status.replace(/_/g, ' ')}</td></tr>`
+          `<tr><td>${esc(it.benchmark_course || '')}</td><td><code>${esc(it.concept_id)}</code></td><td>${esc(it.required_level)} (${esc(it.required_mastery)}/5)</td><td>${esc(it.actual_mastery)}/5</td><td>${esc(it.status.replace(/_/g, ' '))}</td></tr>`
         ).join('');
         return `<div class="card">
-          <h3>${b.title}</h3>
-          <div style="font-size:13px;color:var(--muted);margin-bottom:6px">${b.institution} ·Verified proficiency: ${s.demonstrated_proficiency}/${s.total_core_areas} · Prior exposure: ${s.prior_exposure_needs_verification} · Unexplored: ${s.unexplored_gaps}</div>
+          <h3>${esc(b.title)}</h3>
+          <div style="font-size:13px;color:var(--muted);margin-bottom:6px">${esc(b.institution)} · Verified proficiency: ${esc(s.demonstrated_proficiency)}/${esc(s.total_core_areas)} · Prior exposure: ${esc(s.prior_exposure_needs_verification)} · Unexplored: ${esc(s.unexplored_gaps)}</div>
           <div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div>
           <table><thead><tr><th>Benchmark Course</th><th>Canonical Concept</th><th>Target</th><th>Actual</th><th>Status</th></tr></thead><tbody>${items}</tbody></table>
         </div>`;
       }).join('');
     } else if (currentTab === 'library') {
       const srows = (DATA.sources || []).map(s =>
-        `<tr><td><code>${s.source_id}</code></td><td><strong>${s.title}</strong><br><span style="font-size:12px;color:#666">${s.authors || ''} (${s.year || ''})</span></td><td>${s.provenance_tier}</td><td>${s.has_text_layer ? 'Digital text + LaTeX' : 'Scanned (170-DPI page render)'}</td><td>${s.total_pdf_pages || '—'} (offset ${s.page_offset >= 0 ? '+' + s.page_offset : s.page_offset})</td></tr>`
+        `<tr><td><code>${esc(s.source_id)}</code></td><td><strong>${esc(s.title)}</strong><br><span style="font-size:12px;color:#666">${esc(s.authors || '')} (${esc(s.year || '')})</span></td><td>${esc(s.provenance_tier)}</td><td>${s.has_text_layer ? 'Digital text + LaTeX' : 'Scanned (170-DPI page render)'}</td><td>${esc(s.total_pdf_pages || '—')} (offset ${s.page_offset >= 0 ? '+' + s.page_offset : s.page_offset})</td></tr>`
       ).join('') || '<tr><td colspan="5">No local PDFs ingested yet. Run <code>learnings ingest ...</code>.</td></tr>';
       vp.innerHTML = `<div class="card"><h3>Ingested Source Library & Provenance</h3><table><thead><tr><th>ID</th><th>Source</th><th>Provenance</th><th>Mode</th><th>Pages & Offset</th></tr></thead><tbody>${srows}</tbody></table></div>`;
     }

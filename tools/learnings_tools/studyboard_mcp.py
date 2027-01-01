@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -200,7 +201,7 @@ def push_reference(title: str, content_markdown_latex: str = "", image_path: str
 @mcp.tool()
 def list_or_compare_attempts(problem_id: str | None = None) -> str:
     """List archived handwritten submissions for a problem (returning PNG paths for successive-attempt comparison)."""
-    q = f"?problem_id={problem_id}" if problem_id else ""
+    q = f"?problem_id={urllib.parse.quote(problem_id)}" if problem_id else ""
     res = _api(f"/api/attempts{q}")
     base = board_data_dir() / "attempts"
     for att in res.get("attempts", []):

@@ -1,6 +1,8 @@
 """StudyBoard v2 + Local Knowledge Explorer HTTP daemon (:8765) with offline KaTeX, QR pairing, and attempt history."""
 from __future__ import annotations
 
+import hmac
+import html
 import io
 import json
 import mimetypes
@@ -9,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +73,8 @@ def generate_qr_svg(url: str) -> bytes:
         qr.save(buf, kind="svg", scale=5, border=2, xmldecl=False)
         return buf.getvalue()
     except Exception:
-        fallback = f'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="40"><text x="8" y="24" font-size="12">{url}</text></svg>'
+        safe_u = html.escape(url)
+        fallback = f'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="40"><text x="8" y="24" font-size="12">{safe_u}</text></svg>'
         return fallback.encode("utf-8")
 
 
@@ -80,10 +84,22 @@ def _active_dir() -> Path:
     return d
 
 
+def _safe_slug(val: str, fallback: str = "scratch") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (val or "").strip()).strip("._")
+    return cleaned or fallback
+
+
 def _atomic_json(path: Path, obj: Any) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def load_doc() -> dict[str, Any]:
@@ -128,7 +144,8 @@ def load_submit_state() -> dict[str, Any]:
 
 
 def list_problem_attempts(problem_id: str) -> list[dict[str, Any]]:
-    root = board_data_dir() / "attempts" / problem_id
+    safe_pid = _safe_slug(problem_id)
+    root = board_data_dir() / "attempts" / safe_pid
     if not root.is_dir():
         return []
     items = []
@@ -141,7 +158,7 @@ def list_problem_attempts(problem_id: str) -> list[dict[str, Any]]:
         saved_at = sf.stat().st_mtime if sf.exists() else d.stat().st_mtime
         items.append(
             {
-                "folder": f"{problem_id}/{d.name}",
+                "folder": f"{safe_pid}/{d.name}",
                 "name": d.name,
                 "saved_at": saved_at,
                 "starred": starred,
@@ -312,9 +329,11 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
         pass
 
     def _check_auth(self, query: dict[str, list[str]]) -> bool:
+        if not self.token:
+            return False
         hdr = self.headers.get("x-board-key", "").strip()
         qtok = (query.get("t") or [""])[0].strip()
-        return (hdr == self.token) or (qtok == self.token)
+        return hmac.compare_digest(hdr, self.token) or hmac.compare_digest(qtok, self.token)
 
     def _send_bytes(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
@@ -538,8 +557,8 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
 
                 sub = load_submit_state()
                 seq = int(sub.get("seq", 0)) + 1
-                prob_id = str(doc.get("problem_id") or "scratch")
-                att_id = str(doc.get("attempt_id") or "att_init")
+                prob_id = _safe_slug(str(doc.get("problem_id") or "scratch"))
+                att_id = _safe_slug(str(doc.get("attempt_id") or "att_init"), fallback="att_init")
                 arch_dir = board_data_dir() / "attempts" / prob_id / f"{att_id}_s{seq:03d}"
                 arch_dir.mkdir(parents=True, exist_ok=True)
                 _atomic_json(arch_dir / "strokes.json", doc)

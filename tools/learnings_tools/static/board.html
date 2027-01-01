@@ -412,7 +412,12 @@
         const dt = new Date(a.saved_at * 1000).toLocaleString();
         const hdr = document.createElement('div');
         hdr.style.display = 'flex'; hdr.style.justifyContent = 'space-between'; hdr.style.alignItems = 'center';
-        hdr.innerHTML = `<strong>${a.name}${a.starred ? ' ★' : ''}</strong><span style="font-size:12px;color:#666">${dt}</span>`;
+        const stEl = document.createElement('strong');
+        stEl.textContent = a.name + (a.starred ? ' ★' : '');
+        const spEl = document.createElement('span');
+        spEl.style.fontSize = '12px'; spEl.style.color = '#666';
+        spEl.textContent = dt;
+        hdr.appendChild(stEl); hdr.appendChild(spEl);
         const btn = document.createElement('button');
         btn.textContent = 'Resume strokes';
         btn.style.marginTop = '6px'; btn.style.fontSize = '12px'; btn.style.padding = '4px 8px';

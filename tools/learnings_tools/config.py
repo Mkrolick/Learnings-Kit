@@ -62,7 +62,16 @@ def repo_root() -> Path:
     env = os.environ.get("LEARNINGS_REPO")
     if env:
         return Path(env).expanduser().resolve()
-    return Path(__file__).resolve().parents[2]
+    pkg_parent = Path(__file__).resolve().parents[2]
+    if (pkg_parent / "subjects").is_dir():
+        return pkg_parent
+    default_home_repo = Path.home() / "Code" / "Learnings"
+    if (default_home_repo / "subjects").is_dir():
+        return default_home_repo.resolve()
+    bundled_workspace = pkg_parent / "workspace"
+    if (bundled_workspace / "subjects").is_dir():
+        return bundled_workspace.resolve()
+    return default_home_repo.resolve()
 
 
 def data_root() -> Path:
