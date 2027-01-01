@@ -250,16 +250,38 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
                     changed = False
                     for k, spec in servers_stdio.items():
                         cur_entry = existing_all.get(k, {})
-                        if cur_entry.get("command") != [spec["command"]] or "enabled" in cur_entry or k in mcp_block:
-                            merged = {
-                                ek: ev
-                                for ek, ev in cur_entry.items()
-                                if ek not in ("enabled", "args", "env", "command", "type")
-                            }
-                            if "environment" not in merged and isinstance(cur_entry.get("env"), dict) and cur_entry["env"]:
+                        if cur_entry.get("type") == "remote" or isinstance(cur_entry.get("url"), str):
+                            warnings.append(
+                                f"opencode: {cfg_path} already defines a remote server named {k}; left untouched"
+                            )
+                            continue
+                        needs_timeout_migration = isinstance(cur_entry.get("timeout"), (int, float)) and not isinstance(
+                            cur_entry.get("timeout"), bool
+                        )
+                        if (
+                            cur_entry.get("command") != [spec["command"]]
+                            or "enabled" in cur_entry
+                            or needs_timeout_migration
+                            or k in mcp_block
+                        ):
+                            # Retain only valid OpenCode V2 local-server schema keys
+                            merged: dict[str, Any] = {}
+                            if isinstance(cur_entry.get("cwd"), str):
+                                merged["cwd"] = cur_entry["cwd"]
+                            if isinstance(cur_entry.get("environment"), dict):
+                                merged["environment"] = dict(cur_entry["environment"])
+                            elif isinstance(cur_entry.get("env"), dict) and cur_entry["env"]:
                                 merged["environment"] = dict(cur_entry["env"])
-                            if cur_entry.get("enabled") is False and "disabled" not in merged:
+                            if isinstance(cur_entry.get("disabled"), bool):
+                                merged["disabled"] = cur_entry["disabled"]
+                            elif cur_entry.get("enabled") is False:
                                 merged["disabled"] = True
+                            # Map legacy V1 integer timeout (ms) deliberately to V2 `timeout.execution`; keep V2 dict form intact
+                            raw_to = cur_entry.get("timeout")
+                            if isinstance(raw_to, dict):
+                                merged["timeout"] = dict(raw_to)
+                            elif isinstance(raw_to, (int, float)) and not isinstance(raw_to, bool):
+                                merged["timeout"] = {"execution": int(raw_to)}
                             merged["type"] = "local"
                             merged["command"] = [spec["command"]]
                             if k in mcp_block and k != "servers":

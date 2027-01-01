@@ -538,10 +538,13 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
                     }
                     _atomic_json(_active_dir() / "strokes.json", doc)
                     _render_and_publish(doc)
-                elif "problem_id" in body:
-                    doc["problem_id"] = body["problem_id"]
-                    if "attempt_id" in body:
-                        doc["attempt_id"] = body["attempt_id"]
+                elif "problem_id" in body or "attempt_id" in body:
+                    new_prob = body.get("problem_id", doc.get("problem_id", "scratch"))
+                    new_att = body.get("attempt_id", doc.get("attempt_id", "att_init"))
+                    if new_prob != doc.get("problem_id", "scratch") or new_att != doc.get("attempt_id", "att_init"):
+                        doc["rev"] = int(doc.get("rev", 0)) + 1
+                    doc["problem_id"] = new_prob
+                    doc["attempt_id"] = new_att
                     _atomic_json(_active_dir() / "strokes.json", doc)
 
                 annotations = list(prm.get("annotations") or [])

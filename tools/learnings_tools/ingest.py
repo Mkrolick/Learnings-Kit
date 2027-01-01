@@ -172,19 +172,20 @@ def _ingest_pdf_locked(
 
     stored_pdf = dest_dir / "source.pdf"
     staged_pdf: Path | None = None
-    src_digest = sha256_file(src)
-    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != src_digest):
-        fd, tmp_str = tempfile.mkstemp(dir=str(dest_dir), prefix=".source.pdf.", suffix=".tmp")
-        os.close(fd)
-        staged_pdf = Path(tmp_str)
-        shutil.copy2(src, staged_pdf)
-    open_target = staged_pdf if staged_pdf is not None else (stored_pdf if stored_pdf.exists() else src)
-    digest = sha256_file(open_target)
-    same_digest = bool(prev_src and prev_src["sha256"] == digest)
-    final_pdf_path = stored_pdf if (copy_to_library or stored_pdf.exists()) else src
-
-    doc = fitz.open(str(open_target))
+    doc: fitz.Document | None = None
     try:
+        src_digest = sha256_file(src)
+        if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != src_digest):
+            fd, tmp_str = tempfile.mkstemp(dir=str(dest_dir), prefix=".source.pdf.", suffix=".tmp")
+            os.close(fd)
+            staged_pdf = Path(tmp_str)
+            shutil.copy2(src, staged_pdf)
+        open_target = staged_pdf if staged_pdf is not None else (stored_pdf if stored_pdf.exists() else src)
+        digest = sha256_file(open_target)
+        same_digest = bool(prev_src and prev_src["sha256"] == digest)
+        final_pdf_path = stored_pdf if (copy_to_library or stored_pdf.exists()) else src
+
+        doc = fitz.open(str(open_target))
         total_pages = len(doc)
         has_text, detected_offset = detect_pdf_text_and_offset(doc)
         final_offset = detected_offset if page_offset is None else int(page_offset)
@@ -366,7 +367,8 @@ def _ingest_pdf_locked(
                 pass
         raise
     finally:
-        doc.close()
+        if doc is not None:
+            doc.close()
 
     if staged_pdf is not None:
         os.replace(staged_pdf, stored_pdf)
@@ -481,7 +483,8 @@ def render_source_pages(
                 }
             )
     finally:
-        doc.close()
+        if doc is not None:
+            doc.close()
     return {
         "source_id": source_id,
         "title": src["title"],
