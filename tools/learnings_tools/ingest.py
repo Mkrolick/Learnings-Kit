@@ -171,14 +171,20 @@ def _ingest_pdf_locked(
     ).fetchone()
 
     stored_pdf = dest_dir / "source.pdf"
+    meta_path = dest_dir / "meta.json"
+    prev_meta_bytes = meta_path.read_bytes() if meta_path.is_file() else None
     staged_pdf: Path | None = None
+    backup_pdf: Path | None = None
+    replaced_stored = False
+    created_stored = False
+    wrote_meta = False
     doc: fitz.Document | None = None
     try:
         src_digest = sha256_file(src)
         if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != src_digest):
             fd, tmp_str = tempfile.mkstemp(dir=str(dest_dir), prefix=".source.pdf.", suffix=".tmp")
-            os.close(fd)
             staged_pdf = Path(tmp_str)
+            os.close(fd)
             shutil.copy2(src, staged_pdf)
         open_target = staged_pdf if staged_pdf is not None else (stored_pdf if stored_pdf.exists() else src)
         digest = sha256_file(open_target)
@@ -229,17 +235,20 @@ def _ingest_pdf_locked(
             ),
         )
 
-        # Preserve verified VLM transcriptions (`::vlm_p`) when PDF bytes are unchanged
+        # Preserve verified VLM transcriptions (`::vlm_p`) across re-ingests:
+        # - unchanged PDF bytes: keep active in both doc_chunks and doc_chunks_fts (adjusting printed pages on offset change)
+        # - changed PDF bytes: retain in doc_chunks marked invalidated (`[INVALIDATED: ...]`), drop from FTS, and report count
         vlm_pattern = f"{source_id}::vlm_p%"
+        invalidated_transcriptions_retained = 0
+        con.execute(
+            "DELETE FROM doc_chunks WHERE source_id = ? AND chunk_id NOT LIKE ?",
+            (source_id, vlm_pattern),
+        )
+        con.execute(
+            "DELETE FROM doc_chunks_fts WHERE source_id = ? AND chunk_id NOT LIKE ?",
+            (source_id, vlm_pattern),
+        )
         if same_digest:
-            con.execute(
-                "DELETE FROM doc_chunks WHERE source_id = ? AND chunk_id NOT LIKE ?",
-                (source_id, vlm_pattern),
-            )
-            con.execute(
-                "DELETE FROM doc_chunks_fts WHERE source_id = ? AND chunk_id NOT LIKE ?",
-                (source_id, vlm_pattern),
-            )
             if int(prev_src["page_offset"]) != final_offset:
                 con.execute(
                     """
@@ -251,8 +260,23 @@ def _ingest_pdf_locked(
                     (final_offset, final_offset, source_id, vlm_pattern),
                 )
         else:
-            con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
-            con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
+            con.execute(
+                "DELETE FROM doc_chunks_fts WHERE source_id = ? AND chunk_id LIKE ?",
+                (source_id, vlm_pattern),
+            )
+            inv_cur = con.execute(
+                """
+                UPDATE doc_chunks
+                SET section = '[INVALIDATED: PDF SHA-256 changed]',
+                    content_md = CASE
+                        WHEN content_md LIKE '[INVALIDATED:%' THEN content_md
+                        ELSE '[INVALIDATED: PDF SHA-256 changed; re-verify before citing]\n' || content_md
+                    END
+                WHERE source_id = ? AND chunk_id LIKE ?
+                """,
+                (source_id, vlm_pattern),
+            )
+            invalidated_transcriptions_retained = max(0, int(inv_cur.rowcount or 0))
 
         chunks_written = 0
 
@@ -356,31 +380,68 @@ def _ingest_pdf_locked(
             "page_offset": final_offset,
             "toc_entries": len(toc),
             "chunks_indexed": chunks_written,
+            "invalidated_transcriptions_retained": invalidated_transcriptions_retained,
             "ingested_at": ts,
         }
+        doc.close()
+        doc = None
+
+        if staged_pdf is not None:
+            if stored_pdf.exists():
+                bfd, bak_str = tempfile.mkstemp(dir=str(dest_dir), prefix=".source.pdf.bak.", suffix=".tmp")
+                backup_pdf = Path(bak_str)
+                os.close(bfd)
+                shutil.copy2(stored_pdf, backup_pdf)
+                os.replace(staged_pdf, stored_pdf)
+                staged_pdf = None
+                replaced_stored = True
+            else:
+                os.replace(staged_pdf, stored_pdf)
+                staged_pdf = None
+                created_stored = True
+
+        meta_path.write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
+        wrote_meta = True
+        _sync_catalog_yaml(con)
+        con.commit()
+
+        if prev_src and not same_digest:
+            for old_png in (dest_dir / "rendered").glob("*.png"):
+                try:
+                    old_png.unlink()
+                except OSError:
+                    pass
     except BaseException:
         con.rollback()
-        if staged_pdf is not None and staged_pdf.exists():
+        if replaced_stored and backup_pdf is not None and backup_pdf.exists():
             try:
-                staged_pdf.unlink()
+                os.replace(backup_pdf, stored_pdf)
+            except OSError:
+                pass
+        elif created_stored and stored_pdf.exists():
+            try:
+                stored_pdf.unlink()
+            except OSError:
+                pass
+        if wrote_meta:
+            try:
+                if prev_meta_bytes is not None:
+                    meta_path.write_bytes(prev_meta_bytes)
+                elif meta_path.exists():
+                    meta_path.unlink()
             except OSError:
                 pass
         raise
     finally:
         if doc is not None:
             doc.close()
+        for tmp_file in (staged_pdf, backup_pdf):
+            if tmp_file is not None and tmp_file.exists():
+                try:
+                    tmp_file.unlink()
+                except OSError:
+                    pass
 
-    if staged_pdf is not None:
-        os.replace(staged_pdf, stored_pdf)
-    if prev_src and not same_digest:
-        for old_png in (dest_dir / "rendered").glob("*.png"):
-            try:
-                old_png.unlink()
-            except OSError:
-                pass
-    (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
-    _sync_catalog_yaml(con)
-    con.commit()
     return meta_out
 
 
@@ -553,6 +614,7 @@ def search_sources(
             FROM doc_chunks dc
             JOIN doc_sources ds ON ds.source_id = dc.source_id
             WHERE LOWER(dc.label_number) = LOWER(?)
+              AND COALESCE(dc.section, '') NOT LIKE '[INVALIDATED:%'
         """
         exact_params: list[Any] = [exact_label.strip()]
         if source_ids:

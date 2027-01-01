@@ -588,5 +588,29 @@ def test_installer_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         )
         # Re-ingesting identical PDF preserves verified VLM transcription
         ingest_pdf(con, source_id="short-notes", pdf_path=short_pdf, title="Short Notes")
-        kept = con.execute("SELECT chunk_id FROM doc_chunks WHERE chunk_id = ?", (vlm["chunk_id"],)).fetchone()
+        kept = con.execute("SELECT chunk_id, section FROM doc_chunks WHERE chunk_id = ?", (vlm["chunk_id"],)).fetchone()
         assert kept is not None
+
+        # Replacing with a different PDF retains VLM transcription marked invalidated and reports count
+        short_pdf_v2 = tmp_path / "short_v2.pdf"
+        doc2 = fitz.open()
+        pg2 = doc2.new_page()
+        pg2.insert_text((72, 72), "Theorem 1.2 Second edition statement with updated hypotheses and proof.")
+        doc2.save(str(short_pdf_v2))
+        doc2.close()
+
+        ing_v2 = ingest_pdf(con, source_id="short-notes", pdf_path=short_pdf_v2, title="Short Notes 2e")
+        assert ing_v2["invalidated_transcriptions_retained"] == 1
+        inv_row = con.execute("SELECT section, content_md FROM doc_chunks WHERE chunk_id = ?", (vlm["chunk_id"],)).fetchone()
+        assert inv_row is not None and inv_row["section"].startswith("[INVALIDATED:")
+
+        # If _sync_catalog_yaml fails during replacement, stored source.pdf and DB sha256 roll back together
+        from learnings_tools import ingest as ingest_mod
+
+        stored_before = (tmp_path / "short_data" / "library" / "short-notes" / "source.pdf").read_bytes()
+        sha_before = con.execute("SELECT sha256 FROM doc_sources WHERE source_id = 'short-notes'").fetchone()["sha256"]
+        monkeypatch.setattr(ingest_mod, "_sync_catalog_yaml", lambda _c: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            ingest_pdf(con, source_id="short-notes", pdf_path=short_pdf, title="Rollback Test")
+        assert (tmp_path / "short_data" / "library" / "short-notes" / "source.pdf").read_bytes() == stored_before
+        assert con.execute("SELECT sha256 FROM doc_sources WHERE source_id = 'short-notes'").fetchone()["sha256"] == sha_before
