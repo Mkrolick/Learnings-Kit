@@ -96,7 +96,9 @@ def render_page_views(
     focus_path = out_dir / f"{prefix}.focus.png"
     tutor_path = out_dir / f"{prefix}.tutor.png"
 
-    if not strokes:
+    all_bbs = [stroke_bbox(s) for s in strokes]
+    valid_bbs = [b for b in all_bbs if b is not None]
+    if not valid_bbs:
         blank = Image.new("RGB", (900, 600), "white")
         for p in (full_path, focus_path, tutor_path):
             blank.save(p, "PNG")
@@ -108,8 +110,6 @@ def render_page_views(
             "tutor_png": str(tutor_path),
         }
 
-    all_bbs = [stroke_bbox(s) for s in strokes]
-    valid_bbs = [b for b in all_bbs if b is not None]
     wx1 = min(b[0] for b in valid_bbs)
     wy1 = min(b[1] for b in valid_bbs)
     wx2 = max(b[2] for b in valid_bbs)
@@ -118,9 +118,11 @@ def render_page_views(
     full_img, transform = _rasterize_region(strokes, (wx1, wy1, wx2, wy2), margin=56, target_max_dim=1800)
     full_img.save(full_path, "PNG")
 
-    # Focus crop: bounding box of the last `focus_tail` strokes
+    # Focus crop: bounding box of the last `focus_tail` strokes (falling back to latest valid strokes)
     tail_bbs = [stroke_bbox(s) for s in strokes[-focus_tail:]]
     v_tail = [b for b in tail_bbs if b is not None]
+    if not v_tail:
+        v_tail = valid_bbs[-focus_tail:]
     fx1 = min(b[0] for b in v_tail)
     fy1 = min(b[1] for b in v_tail)
     fx2 = max(b[2] for b in v_tail)
@@ -153,9 +155,11 @@ def _rasterize_region(
     ww = max(120.0, wx2 - wx1)
     wh = max(100.0, wy2 - wy1)
 
-    scale = min(2.0, max(0.85, (target_max_dim - 2 * margin) / max(ww, wh)))
-    img_w = max(480, int(round(ww * scale + 2 * margin)))
-    img_h = max(360, int(round(wh * scale + 2 * margin)))
+    scale = min(2.0, max(0.05, (target_max_dim - 2 * margin) / max(ww, wh)))
+    if max(ww, wh) * scale + 2 * margin > 2400:
+        scale = (2400 - 2 * margin) / max(ww, wh)
+    img_w = min(2400, max(480, int(round(ww * scale + 2 * margin))))
+    img_h = min(2400, max(360, int(round(wh * scale + 2 * margin))))
 
     img = Image.new("RGB", (img_w, img_h), "white")
     draw = ImageDraw.Draw(img)

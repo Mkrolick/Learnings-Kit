@@ -393,8 +393,9 @@
         statusEl.textContent = intent === 'hint' ? 'hint requested ✓' : (intent === 'clarify' ? 'question sent ✓' : 'submitted ↑');
       } else {
         statusEl.textContent = 'submit failed';
+        dirty = true; scheduleSave();
       }
-    } catch (e) { statusEl.textContent = 'submit offline'; }
+    } catch (e) { statusEl.textContent = 'submit offline'; dirty = true; scheduleSave(); }
   }
 
   async function loadHistory() {
@@ -510,7 +511,9 @@
       const r = await api('/api/state');
       if (!r.ok) return;
       const j = await r.json();
-      if (initial || (!dirty && !drawing && (j.doc.rev > doc.rev))) { doc = j.doc; redraw(); }
+      if (initial || (!dirty && !drawing && (j.doc.rev > doc.rev))) {
+        doc = j.doc; undoStack.length = 0; redoStack.length = 0; redraw();
+      }
       applyPrompt(j.prompt);
     } catch (e) {}
   }

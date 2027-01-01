@@ -31,12 +31,22 @@ from learnings_tools.mastery import (
 from learnings_tools.rasterize import cluster_strokes, render_page_views
 
 
+def _seed_workspace_dir() -> Path:
+    from learnings_tools.config import toolkit_root
+
+    tk = toolkit_root()
+    if (tk / "workspace" / "subjects").is_dir():
+        return (tk / "workspace").resolve()
+    return tk.resolve()
+
+
 @pytest.fixture()
 def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    from learnings_tools.config import repo_root
+    import shutil
 
-    base_repo = repo_root()
-    monkeypatch.setenv("LEARNINGS_REPO", str(base_repo))
+    repo_copy = tmp_path / "workspace_repo"
+    shutil.copytree(_seed_workspace_dir(), repo_copy)
+    monkeypatch.setenv("LEARNINGS_REPO", str(repo_copy))
     data_dir = tmp_path / "LearningsData"
     data_dir.mkdir()
     monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
@@ -106,18 +116,31 @@ def test_anti_inflation_mastery_and_override(isolated_db: Path) -> None:
         )
         assert r1["updates"][0]["new_mastery"] == 2
 
-        # 2. First unassisted win caps at 3/5 (requires 2+ independent checks for 4/5)
+        # 2. First unassisted win caps at 3/5 EVEN if multiple evaluations for the same (concept, level) appear in 1 attempt
         r2 = record_attempt(
             con,
             problem_id="stat.mle.p02",
             concept_evaluations=[
-                {"concept_id": "statistics.mle", "academic_level": "honors", "proposed_mastery": 4}
+                {"concept_id": "statistics.mle", "academic_level": "honors", "knowledge_type": "derivation", "proposed_mastery": 4},
+                {"concept_id": "statistics.mle", "academic_level": "honors", "knowledge_type": "proof", "proposed_mastery": 4},
             ],
             assistance_level="none",
             outcome="correct",
         )
         assert r2["updates"][0]["new_mastery"] == 3
+        assert r2["updates"][1]["new_mastery"] == 3
+        assert r2["updates"][1]["independent_successes"] == 1
         assert "requires >=2 unassisted checks" in (r2["updates"][0]["guard_note"] or "")
+
+        # 2b. outcome="pending" cannot be used to finalize an attempt
+        with pytest.raises(ValueError, match="pending"):
+            record_attempt(
+                con,
+                problem_id="stat.mle.p02b",
+                concept_evaluations=[{"concept_id": "statistics.mle", "academic_level": "honors"}],
+                assistance_level="none",
+                outcome="pending",
+            )
 
         # 3. Second unassisted win promotes cleanly to 4/5!
         r3 = record_attempt(
@@ -261,6 +284,10 @@ def test_studyboard_http_daemon_and_mcp_roundtrip(tmp_path: Path, monkeypatch: p
     data_dir = tmp_path / "LearningsData"
     data_dir.mkdir(exist_ok=True)
     monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
+    monkeypatch.setenv("LEARNINGS_REPO", str(_seed_workspace_dir()))
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(exist_ok=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
 
     # Pick free ephemeral port
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -321,6 +348,17 @@ def test_studyboard_http_daemon_and_mcp_roundtrip(tmp_path: Path, monkeypatch: p
         assert ann["annotated"] is True
         assert ann["annotations"][0]["cluster_id"] == "S2"
         assert len(ann["annotations"][0]["bbox"]) == 4
+
+        # Security regression checks: /static//etc/passwd must return 404, and non-ASCII token must return 403
+        import urllib.error
+
+        with pytest.raises(urllib.error.HTTPError) as exc_static:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/static//etc/passwd", timeout=5)
+        assert exc_static.value.code == 404
+
+        with pytest.raises(urllib.error.HTTPError) as exc_auth:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state?t=%C3%A9", timeout=5)
+        assert exc_auth.value.code == 403
     finally:
         srv.shutdown()
         srv.server_close()
@@ -392,6 +430,10 @@ def test_studyboard_explorer_qr_grid_and_resume(tmp_path: Path, monkeypatch: pyt
     data_dir = tmp_path / "LearningsData"
     data_dir.mkdir(exist_ok=True)
     monkeypatch.setenv("LEARNINGS_DATA", str(data_dir))
+    monkeypatch.setenv("LEARNINGS_REPO", str(_seed_workspace_dir()))
+    fake_home = tmp_path / "home"
+    fake_home.mkdir(exist_ok=True)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -509,3 +551,31 @@ def test_installer_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     synced = yaml.safe_load((fake_repo / "resources" / "catalog.yaml").read_text(encoding="utf-8"))
     sids = {entry["source_id"] for entry in synced["sources"]}
     assert {"casella-berger-2e", "wasserman-2004"} <= sids
+
+    # Verify source_id validation blocks path traversal and short 2-page PDFs detect text layer
+    import pymupdf as fitz
+    from learnings_tools.ingest import cache_transcribed_chunk, ingest_pdf, validate_source_id
+
+    for bad_id in ("../escape", "/abs/path", "nested/id"):
+        with pytest.raises(ValueError, match="Invalid source_id"):
+            validate_source_id(bad_id)
+
+    short_pdf = tmp_path / "short.pdf"
+    doc = fitz.open()
+    pg = doc.new_page()
+    pg.insert_text((72, 72), "Theorem 1.1 Let X_1, ..., X_n be i.i.d. random variables with finite variance.")
+    doc.save(str(short_pdf))
+    doc.close()
+
+    monkeypatch.setenv("LEARNINGS_DATA", str(tmp_path / "short_data"))
+    with connect(tmp_path / "short_data" / "state.db") as con:
+        ing = ingest_pdf(con, source_id="short-notes", pdf_path=short_pdf, title="Short Notes")
+        assert ing["has_text_layer"] is True
+        assert ing["chunks_indexed"] >= 1
+        vlm = cache_transcribed_chunk(
+            con, source_id="short-notes", printed_page=1, chunk_type="remark", content_md="Verified VLM remark"
+        )
+        # Re-ingesting identical PDF preserves verified VLM transcription
+        ingest_pdf(con, source_id="short-notes", pdf_path=short_pdf, title="Short Notes")
+        kept = con.execute("SELECT chunk_id FROM doc_chunks WHERE chunk_id = ?", (vlm["chunk_id"],)).fetchone()
+        assert kept is not None

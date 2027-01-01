@@ -198,12 +198,22 @@ def sync_graph_to_db(con: sqlite3.Connection, root: Path | None = None) -> dict[
 
     # Sync unit problem banks (preserving times_presented and first_seen_at!)
     prob_count = 0
+    seen_problem_files: dict[str, Path] = {}
     curr_dir = rroot / "curricula"
     if curr_dir.exists():
-        for cdir in sorted(curr_dir.iterdir()):
-            if not (cdir / "course.yaml").exists():
-                continue
-            cid_course = cdir.name
+        course_dirs = [d for d in sorted(curr_dir.iterdir()) if (d / "course.yaml").exists()]
+        papers_dir = curr_dir / "papers"
+        if papers_dir.is_dir():
+            course_dirs.extend(d for d in sorted(papers_dir.iterdir()) if (d / "course.yaml").exists())
+        for cdir in course_dirs:
+            cyaml = cdir / "course.yaml"
+            try:
+                cdata = yaml.safe_load(cyaml.read_text(encoding="utf-8"))
+            except yaml.YAMLError as exc:
+                raise GraphValidationError(f"Invalid YAML in {cyaml}: {exc}") from exc
+            if not isinstance(cdata, dict) or not cdata.get("course_id"):
+                raise GraphValidationError(f"Invalid course spec in {cyaml}: missing course_id")
+            cid_course = str(cdata["course_id"])
             units_dir = cdir / "units"
             if not units_dir.exists():
                 continue
@@ -214,6 +224,12 @@ def sync_graph_to_db(con: sqlite3.Connection, root: Path | None = None) -> dict[
                     continue
                 uid = yaml.safe_load(uyaml.read_text(encoding="utf-8"))["unit_id"] if uyaml.exists() else udir.name
                 for p in parse_problems_md(pfile, cid_course, uid):
+                    pid = p["problem_id"]
+                    if pid in seen_problem_files:
+                        raise GraphValidationError(
+                            f"Duplicate problem_id {pid!r} defined in {pfile} and {seen_problem_files[pid]}"
+                        )
+                    seen_problem_files[pid] = pfile
                     prob_count += 1
                     con.execute(
                         """
@@ -287,9 +303,11 @@ def best_mastery_at_or_above(con: sqlite3.Connection, concept_id: str, min_level
     best_c = 0.0
     for r in rows:
         if LEVEL_RANK.get(r["academic_level"], 0) >= req_rank:
-            if int(r["current_mastery"]) > best_m:
-                best_m = int(r["current_mastery"])
-                best_c = float(r["confidence"])
+            m_val = int(r["current_mastery"])
+            c_val = float(r["confidence"])
+            if (m_val, c_val) > (best_m, best_c):
+                best_m = m_val
+                best_c = c_val
     return best_m, best_c
 
 
@@ -541,7 +559,7 @@ def _build_global_mmd(con: sqlite3.Connection) -> str:
 
     area_edges = con.execute(
         """
-        SELECT DISTINCT c1.discipline AS d1, c1.area AS a1, c2.discipline AS d2, c2.area AS a2
+        SELECT DISTINCT c1.discipline AS d1, c1.area AS a1, c2.discipline AS d2, c2.area AS a2, e.rel_type
         FROM concept_edges e
         JOIN concepts c1 ON c1.concept_id = e.source_id
         JOIN concepts c2 ON c2.concept_id = e.target_id
@@ -549,11 +567,19 @@ def _build_global_mmd(con: sqlite3.Connection) -> str:
           AND (c1.discipline != c2.discipline OR c1.area != c2.area)
         """
     ).fetchall()
+    seen_area_arrows: set[tuple[str, str]] = set()
     for e in area_edges:
-        # In `requires`, source requires target -> arrow flows prerequisite (target) ==> dependent (source)
-        u = _mmd_id(f"{e['d2']}.{e['a2']}")
-        v = _mmd_id(f"{e['d1']}.{e['a1']}")
-        lines.append(f"    {u} --> {v}")
+        # In `requires`, source requires target -> arrow flows prerequisite (target) --> dependent (source).
+        # In `applied_in`, source is applied in target -> arrow flows source --> target.
+        if e["rel_type"] == "requires":
+            u = _mmd_id(f"{e['d2']}.{e['a2']}")
+            v = _mmd_id(f"{e['d1']}.{e['a1']}")
+        else:
+            u = _mmd_id(f"{e['d1']}.{e['a1']}")
+            v = _mmd_id(f"{e['d2']}.{e['a2']}")
+        if (u, v) not in seen_area_arrows:
+            seen_area_arrows.add((u, v))
+            lines.append(f"    {u} --> {v}")
     return "\n".join(lines) + "\n"
 
 
@@ -630,8 +656,24 @@ def _build_concept_subgraph_mmd(
     return "\n".join(lines) + "\n"
 
 
+def resolve_course_dir(rroot: Path, course_id: str) -> Path | None:
+    """Resolve an ordinary course (`curricula/<id>`) or paper learning path (`curricula/papers/<slug>`)."""
+    direct = rroot / "curricula" / course_id
+    if (direct / "course.yaml").is_file():
+        return direct
+    if course_id.startswith("paper-"):
+        nested = rroot / "curricula" / "papers" / course_id.removeprefix("paper-")
+        if (nested / "course.yaml").is_file():
+            return nested
+    nested_plain = rroot / "curricula" / "papers" / course_id
+    if (nested_plain / "course.yaml").is_file():
+        return nested_plain
+    return None
+
+
 def _build_course_mmd(con: sqlite3.Connection, rroot: Path, course_id: str) -> str:
-    cpath = rroot / "curricula" / course_id / "course.yaml"
+    cdir = resolve_course_dir(rroot, course_id)
+    cpath = (cdir / "course.yaml") if cdir else (rroot / "curricula" / course_id / "course.yaml")
     if not cpath.exists():
         raise FileNotFoundError(f"Course not found: {cpath}")
     cdata = yaml.safe_load(cpath.read_text(encoding="utf-8"))
@@ -774,7 +816,20 @@ def create_paper_learning_path(
         for g in prerequisite_gaps_for_target(con, tgt):
             gap_map.setdefault(g["concept_id"], g)
 
-    ordered_ids = topological_order_concepts(con, list(gap_map.keys()))
+    # Order the full `requires` closure before filtering out mastered intermediate nodes so transitive order is preserved
+    closure_ids: list[str] = list(dict.fromkeys([*resolved_targets, *gap_map.keys()]))
+    q_idx = 0
+    while q_idx < len(closure_ids):
+        cur_cid = closure_ids[q_idx]
+        q_idx += 1
+        for r in con.execute(
+            "SELECT target_id FROM concept_edges WHERE source_id = ? AND rel_type = 'requires'",
+            (cur_cid,),
+        ).fetchall():
+            if r["target_id"] not in closure_ids:
+                closure_ids.append(r["target_id"])
+    full_order = topological_order_concepts(con, closure_ids)
+    ordered_ids = [cid for cid in full_order if cid in gap_map]
     units = []
     for idx, cid in enumerate(ordered_ids, 1):
         g = gap_map[cid]
@@ -884,12 +939,19 @@ def academic_discovery(con: sqlite3.Connection, days: int = 90) -> dict[str, Any
 
     area_coverage = con.execute(
         """
+        WITH per_concept AS (
+            SELECT concept_id,
+                   MAX(current_mastery) AS max_mastery,
+                   MAX(last_studied_at) AS last_studied_at
+            FROM student_mastery
+            GROUP BY concept_id
+        )
         SELECT c.discipline, c.area,
                COUNT(c.concept_id) AS total_concepts,
-               SUM(CASE WHEN COALESCE(sm.current_mastery, 0) >= 4 THEN 1 ELSE 0 END) AS mastered_concepts,
-               MAX(sm.last_studied_at) AS last_touched
+               SUM(CASE WHEN COALESCE(pc.max_mastery, 0) >= 4 THEN 1 ELSE 0 END) AS mastered_concepts,
+               MAX(pc.last_studied_at) AS last_touched
         FROM concepts c
-        LEFT JOIN student_mastery sm ON sm.concept_id = c.concept_id
+        LEFT JOIN per_concept pc ON pc.concept_id = c.concept_id
         GROUP BY c.discipline, c.area
         ORDER BY mastered_concepts ASC, last_touched ASC NULLS FIRST
         """

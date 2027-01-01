@@ -64,6 +64,7 @@ def record_attempt(
     outcome: str,
     mode: str = "problem_set",
     session_id: str | None = None,
+    attempt_id: str | None = None,
     score_fraction: float | None = None,
     error_categories: list[str] | None = None,
     culprit_concepts: list[str] | None = None,
@@ -73,8 +74,15 @@ def record_attempt(
     misconceptions_resolved: list[str] | None = None,
 ) -> dict[str, Any]:
     """Record a problem/check attempt and enforce deterministic anti-inflation mastery updates."""
+    if outcome == "pending":
+        raise ValueError(
+            "outcome='pending' cannot finalize an attempt; submit a terminal outcome ('correct', 'partial', 'incorrect', or 'abandoned')."
+        )
+    if outcome not in ("correct", "partial", "incorrect", "abandoned"):
+        raise ValueError(f"Invalid outcome {outcome!r}: expected 'correct', 'partial', 'incorrect', or 'abandoned'.")
+
     ts = now_iso()
-    attempt_id = _mint_id("att")
+    minted_attempt_id = _mint_id("att")
 
     prob = con.execute("SELECT problem_id FROM problems WHERE problem_id = ?", (problem_id,)).fetchone()
     if prob is None:
@@ -89,9 +97,18 @@ def record_attempt(
 
     resolved_culprits = [resolve_concept_id(con, c) for c in (culprit_concepts or [])]
 
-    # Close any open in-progress attempt on this problem in this session, or insert new row
+    # Close the matching open in-progress attempt on this problem (by explicit attempt_id, session_id, or sessionless open exam row)
     open_row = None
-    if session_id:
+    if attempt_id:
+        open_row = con.execute(
+            """
+            SELECT attempt_id FROM problem_attempts
+            WHERE attempt_id = ? AND problem_id = ? AND status = 'in_progress'
+            LIMIT 1
+            """,
+            (attempt_id, problem_id),
+        ).fetchone()
+    elif session_id:
         open_row = con.execute(
             """
             SELECT attempt_id FROM problem_attempts
@@ -100,18 +117,29 @@ def record_attempt(
             """,
             (session_id, problem_id),
         ).fetchone()
+    else:
+        open_row = con.execute(
+            """
+            SELECT attempt_id FROM problem_attempts
+            WHERE session_id IS NULL AND problem_id = ? AND status = 'in_progress'
+            ORDER BY started_at DESC LIMIT 1
+            """,
+            (problem_id,),
+        ).fetchone()
 
+    final_attempt_id = open_row["attempt_id"] if open_row else (attempt_id or minted_attempt_id)
     if open_row:
-        attempt_id = open_row["attempt_id"]
         con.execute(
             """
             UPDATE problem_attempts
-            SET status = 'completed', assistance_level = ?, outcome = ?, score_fraction = ?,
+            SET status = 'completed', session_id = COALESCE(session_id, ?),
+                assistance_level = ?, outcome = ?, score_fraction = ?,
                 error_categories = ?, culprit_concepts = ?, board_archive_dir = ?,
                 latex_transcript = ?, completed_at = ?
             WHERE attempt_id = ?
             """,
             (
+                session_id,
                 assistance_level,
                 outcome,
                 score_fraction,
@@ -120,7 +148,7 @@ def record_attempt(
                 board_archive_dir,
                 latex_transcript,
                 ts,
-                attempt_id,
+                final_attempt_id,
             ),
         )
     else:
@@ -133,7 +161,7 @@ def record_attempt(
             ) VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                attempt_id,
+                final_attempt_id,
                 session_id,
                 problem_id,
                 mode,
@@ -148,10 +176,15 @@ def record_attempt(
                 ts,
             ),
         )
+    attempt_id = final_attempt_id
 
     updates: list[dict[str, Any]] = []
     is_independent_win = outcome == "correct" and assistance_level in ("none", "clarification")
     is_assisted_win = outcome in ("correct", "partial") and not is_independent_win
+
+    # Snapshot pre-attempt mastery rows and count attempt counters at most once per (concept_id, academic_level)
+    pre_attempt_rows: dict[tuple[str, str], sqlite3.Row | None] = {}
+    attempt_counters: dict[tuple[str, str], tuple[int, int, int, int]] = {}
 
     for ev in concept_evaluations:
         cid = resolve_concept_id(con, ev["concept_id"])
@@ -163,20 +196,33 @@ def record_attempt(
         dim_updates: dict[str, int] = ev.get("dimensions") or {}
         adversarial_defended = bool(ev.get("adversarial_edge_case_defended", False))
 
+        pair = (cid, alvl)
+        if pair not in pre_attempt_rows:
+            base_row = con.execute(
+                "SELECT * FROM student_mastery WHERE concept_id = ? AND academic_level = ?",
+                (cid, alvl),
+            ).fetchone()
+            pre_attempt_rows[pair] = base_row
+            attempt_counters[pair] = (
+                (int(base_row["total_attempts"]) if base_row else 0) + 1,
+                (int(base_row["independent_successes"]) if base_row else 0) + (1 if is_independent_win else 0),
+                (int(base_row["assisted_successes"]) if base_row else 0) + (1 if is_assisted_win else 0),
+                (int(base_row["unsuccessful_attempts"]) if base_row else 0)
+                + (1 if outcome in ("incorrect", "abandoned") else 0),
+            )
+
         cur = con.execute(
             "SELECT * FROM student_mastery WHERE concept_id = ? AND academic_level = ?",
             (cid, alvl),
         ).fetchone()
+        base_row = pre_attempt_rows[pair]
+        tot_att, ind_succ, ass_succ, fail_att = attempt_counters[pair]
 
-        old_m = int(cur["current_mastery"]) if cur else 0
+        old_m = int(base_row["current_mastery"]) if base_row else 0
+        running_m = int(cur["current_mastery"]) if cur else 0
         old_peak = int(cur["peak_mastery"]) if cur else 0
         target_m = int(cur["target_mastery"]) if cur else 4
-        tot_att = (int(cur["total_attempts"]) if cur else 0) + 1
-        ind_succ = (int(cur["independent_successes"]) if cur else 0) + (1 if is_independent_win else 0)
-        ass_succ = (int(cur["assisted_successes"]) if cur else 0) + (1 if is_assisted_win else 0)
-        fail_att = (int(cur["unsuccessful_attempts"]) if cur else 0) + (
-            1 if outcome in ("incorrect", "abandoned") else 0
-        )
+        distinct_culprits = [c for c in resolved_culprits if c != cid]
 
         # Deterministic anti-inflation rules:
         # 1. Reading/following or walkthroughs can never exceed mastery 2.
@@ -187,38 +233,39 @@ def record_attempt(
         if proposed_mastery is None:
             if is_independent_win:
                 if ind_succ >= 3 and adversarial_defended:
-                    new_m = max(old_m, 5)
+                    cand_m = max(old_m, 5)
                 elif ind_succ >= 2:
-                    new_m = max(old_m, 4)
+                    cand_m = max(old_m, 4)
                 else:
-                    new_m = max(old_m, 3)
+                    cand_m = max(old_m, 3)
                     guard_note = "Held at 3/5: requires 2+ independent checks before promoting to 4/5."
             elif is_assisted_win:
                 cap = 2 if assistance_level == "walkthrough" else 3
-                new_m = max(old_m, min(cap, 3)) if old_m < cap else old_m
+                cand_m = max(old_m, min(cap, 3)) if old_m < cap else old_m
             else:
                 # Failed review drops an inflated level by 1 (unless culprit was a distinct prerequisite)
-                new_m = max(1, old_m - 1) if (old_m >= 3 and cid not in resolved_culprits and not resolved_culprits) else old_m
+                cand_m = max(1, old_m - 1) if (old_m >= 3 and not distinct_culprits) else old_m
         else:
             pm = int(proposed_mastery)
-            if outcome in ("incorrect", "abandoned", "pending"):
-                new_m = min(pm, old_m)
+            if outcome in ("incorrect", "abandoned"):
+                cand_m = min(pm, old_m)
                 if pm > old_m:
                     guard_note = "Blocked promotion on unsuccessful/incomplete attempt."
             elif assistance_level == "walkthrough" and pm > max(old_m, 2):
-                new_m = max(old_m, 2)
+                cand_m = max(old_m, 2)
                 guard_note = "Capped at 2/5: walkthrough/explanation-following cannot earn 3/5."
             elif not is_independent_win and pm > max(old_m, 3):
-                new_m = max(old_m, 3)
+                cand_m = max(old_m, 3)
                 guard_note = "Capped at 3/5: assisted attempts cannot earn >=4/5."
             elif pm >= 5 and (not is_independent_win or ind_succ < 3 or not adversarial_defended):
-                new_m = max(old_m, 4 if (is_independent_win and ind_succ >= 2) else 3)
+                cand_m = max(old_m, 4 if (is_independent_win and ind_succ >= 2) else 3)
                 guard_note = "Capped below 5/5: Level 5 requires >=3 unassisted checks + adversarial/edge-case defense."
             elif pm >= 4 and (not is_independent_win or ind_succ < 2):
-                new_m = max(old_m, 3)
+                cand_m = max(old_m, 3)
                 guard_note = "Capped at 3/5: Level 4 requires >=2 unassisted checks (anti-inflation rule)."
             else:
-                new_m = max(0, min(5, pm))
+                cand_m = max(0, min(5, pm))
+        new_m = max(running_m, cand_m) if (is_independent_win or is_assisted_win) else cand_m
 
         new_peak = max(old_peak, new_m)
         # Confidence grows asymptotically toward 0.98 with independent checks
@@ -535,7 +582,10 @@ def get_session_context(
     active_misconceptions: list[dict[str, Any]] = []
 
     if effective_course:
-        cpath = root / "curricula" / effective_course / "course.yaml"
+        from .graph import resolve_course_dir
+
+        cdir = resolve_course_dir(root, effective_course)
+        cpath = (cdir / "course.yaml") if cdir else (root / "curricula" / effective_course / "course.yaml")
         if cpath.exists():
             raw_c = yaml.safe_load(cpath.read_text(encoding="utf-8"))
             course_summary = {
@@ -546,7 +596,7 @@ def get_session_context(
                 "selected_resources": raw_c.get("selected_resources", {}),
             }
 
-        units_dir = root / "curricula" / effective_course / "units"
+        units_dir = cpath.parent / "units"
         if units_dir.exists():
             for udir in sorted(units_dir.iterdir()):
                 uyaml = udir / "unit.yaml"
@@ -619,6 +669,9 @@ def checkpoint_session(
     payload["session_id"] = session_id
     payload["updated_at"] = ts
     cp_yaml = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
+    cp_bytes = len(cp_yaml.encode("utf-8"))
+    if cp_bytes > 1536:
+        raise ValueError(f"Session checkpoint exceeds 1.5 KB bound ({cp_bytes} bytes > 1536 bytes); summarize more compactly.")
 
     con.execute(
         """

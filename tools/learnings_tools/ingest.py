@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -38,9 +39,30 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def validate_source_id(source_id: str) -> str:
+    """Ensure source_id is a single safe directory name inside library_dir()."""
+    sid = source_id.strip()
+    if not SOURCE_ID_RE.fullmatch(sid) or ".." in sid:
+        raise ValueError(f"Invalid source_id {source_id!r}: must match [A-Za-z0-9][A-Za-z0-9._-]{{0,127}} without '..'")
+    lib_root = library_dir().resolve()
+    cand = (lib_root / sid).resolve()
+    if not cand.is_relative_to(lib_root) or cand == lib_root:
+        raise ValueError(f"Invalid source_id {source_id!r}: escapes library directory")
+    return sid
+
+
 def detect_pdf_text_and_offset(doc: fitz.Document) -> tuple[bool, int]:
     """Detect whether a PDF has an embedded text layer and estimate printed-page offset."""
-    sample_indices = [min(len(doc) - 1, idx) for idx in (5, 15, 25, 40, 80) if idx < len(doc)]
+    n_pages = len(doc)
+    if n_pages == 0:
+        return False, 0
+    if n_pages <= 6:
+        sample_indices = list(range(n_pages))
+    else:
+        sample_indices = sorted({0, *[idx for idx in (5, 15, 25, 40, 80) if idx < n_pages]})
     total_chars = 0
     candidate_offsets: list[int] = []
 
@@ -56,7 +78,8 @@ def detect_pdf_text_and_offset(doc: fitz.Document) -> tuple[bool, int]:
                 if -5 <= off <= 60:
                     candidate_offsets.append(off)
 
-    has_text = total_chars > 250
+    min_chars = min(250, max(20, 35 * len(sample_indices)))
+    has_text = total_chars >= min_chars
     if candidate_offsets:
         # Mode of detected offsets
         offset = max(set(candidate_offsets), key=candidate_offsets.count)
@@ -79,6 +102,7 @@ def ingest_pdf(
     copy_to_library: bool = True,
 ) -> dict[str, Any]:
     """Ingest a PDF into ~/LearningsData/library/<source_id>/ and index chunks + TOC in SQLite."""
+    source_id = validate_source_id(source_id)
     src = pdf_path.expanduser().resolve()
     if not src.exists():
         raise FileNotFoundError(f"Source PDF not found: {src}")
@@ -89,12 +113,21 @@ def ingest_pdf(
     (dest_dir / "pages").mkdir(exist_ok=True)
     (dest_dir / "rendered").mkdir(exist_ok=True)
 
-    stored_pdf = dest_dir / "source.pdf"
-    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != digest):
-        shutil.copy2(src, stored_pdf)
-    active_pdf = stored_pdf if stored_pdf.exists() else src
+    prev_src = con.execute(
+        "SELECT sha256, page_offset FROM doc_sources WHERE source_id = ?",
+        (source_id,),
+    ).fetchone()
+    same_digest = bool(prev_src and prev_src["sha256"] == digest)
 
-    doc = fitz.open(str(active_pdf))
+    stored_pdf = dest_dir / "source.pdf"
+    staged_pdf: Path | None = None
+    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != digest):
+        staged_pdf = dest_dir / f".source.pdf.{os.getpid()}.tmp"
+        shutil.copy2(src, staged_pdf)
+    open_target = staged_pdf if staged_pdf is not None else (stored_pdf if stored_pdf.exists() else src)
+    final_pdf_path = stored_pdf if (copy_to_library or stored_pdf.exists()) else src
+
+    doc = fitz.open(str(open_target))
     try:
         total_pages = len(doc)
         has_text, detected_offset = detect_pdf_text_and_offset(doc)
@@ -131,7 +164,7 @@ def ingest_pdf(
                 1 if has_text else 0,
                 total_pages,
                 digest,
-                str(active_pdf),
+                str(final_pdf_path),
                 final_offset,
                 academic_level,
                 role_notes,
@@ -139,9 +172,30 @@ def ingest_pdf(
             ),
         )
 
-        # Clear old chunks for idempotent re-ingestion
-        con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
-        con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
+        # Preserve verified VLM transcriptions (`::vlm_p`) when PDF bytes are unchanged
+        vlm_pattern = f"{source_id}::vlm_p%"
+        if same_digest:
+            con.execute(
+                "DELETE FROM doc_chunks WHERE source_id = ? AND chunk_id NOT LIKE ?",
+                (source_id, vlm_pattern),
+            )
+            con.execute(
+                "DELETE FROM doc_chunks_fts WHERE source_id = ? AND chunk_id NOT LIKE ?",
+                (source_id, vlm_pattern),
+            )
+            if int(prev_src["page_offset"]) != final_offset:
+                con.execute(
+                    """
+                    UPDATE doc_chunks
+                    SET printed_page_start = pdf_page_start - ?,
+                        printed_page_end = pdf_page_end - ?
+                    WHERE source_id = ? AND chunk_id LIKE ?
+                    """,
+                    (final_offset, final_offset, source_id, vlm_pattern),
+                )
+        else:
+            con.execute("DELETE FROM doc_chunks WHERE source_id = ?", (source_id,))
+            con.execute("DELETE FROM doc_chunks_fts WHERE source_id = ?", (source_id,))
 
         chunks_written = 0
 
@@ -247,10 +301,25 @@ def ingest_pdf(
             "chunks_indexed": chunks_written,
             "ingested_at": ts,
         }
-        (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
+    except BaseException:
+        if staged_pdf is not None and staged_pdf.exists():
+            try:
+                staged_pdf.unlink()
+            except OSError:
+                pass
+        raise
     finally:
         doc.close()
 
+    if staged_pdf is not None:
+        os.replace(staged_pdf, stored_pdf)
+    if prev_src and not same_digest:
+        for old_png in (dest_dir / "rendered").glob("*.png"):
+            try:
+                old_png.unlink()
+            except OSError:
+                pass
+    (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
     _sync_catalog_yaml(con)
     return meta_out
 
@@ -272,7 +341,7 @@ def _split_math_blocks(page_text: str) -> list[dict[str, str | None]]:
         return [{"type": "prose", "label": None, "text": page_text}]
 
     segments: list[dict[str, str | None]] = []
-    if matches[0].start() > 40:
+    if matches[0].start() > 0:
         lead = page_text[: matches[0].start()].strip()
         if lead:
             segments.append({"type": "prose", "label": None, "text": lead})
@@ -318,6 +387,7 @@ def render_source_pages(
     dpi: int = 170,
 ) -> dict[str, Any]:
     """Render exact calibrated pages of a local PDF (especially scanned textbooks) to PNG for VLM inspection."""
+    source_id = validate_source_id(source_id)
     src = con.execute("SELECT * FROM doc_sources WHERE source_id = ?", (source_id,)).fetchone()
     if not src or not src["local_path"]:
         raise ValueError(f"Source {source_id!r} is not locally ingested (provenance={src['provenance_tier'] if src else 'missing'})")
@@ -329,6 +399,7 @@ def render_source_pages(
     offset = 0 if use_pdf_page_numbers else int(src["page_offset"])
     out_dir = library_dir() / source_id / "rendered"
     out_dir.mkdir(parents=True, exist_ok=True)
+    digest_tag = str(src["sha256"] or "nohash")[:12]
 
     zoom = dpi / 72.0
     mat = fitz.Matrix(zoom, zoom)
@@ -340,7 +411,7 @@ def render_source_pages(
             if pdf_pg < 1 or pdf_pg > len(doc):
                 continue
             printed_num = pdf_pg - int(src["page_offset"])
-            out_png = out_dir / f"pdf_{pdf_pg:04d}_printed_{printed_num:04d}.png"
+            out_png = out_dir / f"pdf_{pdf_pg:04d}_printed_{printed_num:04d}_{digest_tag}.png"
             if not out_png.exists():
                 pix = doc[pdf_pg - 1].get_pixmap(matrix=mat, alpha=False)
                 pix.save(str(out_png))
@@ -374,6 +445,7 @@ def cache_transcribed_chunk(
     section: str = "",
 ) -> dict[str, Any]:
     """Cache a verified Markdown+LaTeX transcription of a scanned textbook page/theorem into FTS5."""
+    source_id = validate_source_id(source_id)
     src = con.execute("SELECT * FROM doc_sources WHERE source_id = ?", (source_id,)).fetchone()
     if not src:
         raise ValueError(f"Unknown source_id: {source_id}")
@@ -415,16 +487,22 @@ def search_sources(
     results: list[dict[str, Any]] = []
 
     if exact_label:
-        rows = con.execute(
-            """
+        exact_sql = """
             SELECT dc.*, ds.title AS source_title, ds.provenance_tier, ds.sha256
             FROM doc_chunks dc
             JOIN doc_sources ds ON ds.source_id = dc.source_id
             WHERE LOWER(dc.label_number) = LOWER(?)
-            LIMIT ?
-            """,
-            (exact_label.strip(), top_k),
-        ).fetchall()
+        """
+        exact_params: list[Any] = [exact_label.strip()]
+        if source_ids:
+            exact_sql += f" AND dc.source_id IN ({','.join('?' for _ in source_ids)})"
+            exact_params.extend(source_ids)
+        if chunk_types:
+            exact_sql += f" AND dc.chunk_type IN ({','.join('?' for _ in chunk_types)})"
+            exact_params.extend(chunk_types)
+        exact_sql += " LIMIT ?"
+        exact_params.append(top_k)
+        rows = con.execute(exact_sql, exact_params).fetchall()
         results.extend(dict(r) for r in rows)
 
     if len(results) < top_k and query.strip():

@@ -22,4 +22,4 @@ edges:
 ---
 
 ## Canonical Scope
-MDPs, Bellman expectation and optimality operators ($\gamma$-contraction in $\|\cdot\|_\infty$ via Banach fixed-point theorem!), value/policy iteration, TD/Q-learning, **Policy Gradient Theorem** ($\nabla_\theta J(\pi_\theta) = \mathbb{E}[\nabla_\theta \log \pi_\theta(a \mid s) A^{\pi}(s, a)]$ — direct score-function estimator identity!), variance reduction (GAE), KL-regularized policy optimization (TRPO/PPO/GRPO/DPO), and reward-hacking/identifiability failure modes.
+MDPs, Bellman expectation and optimality operators ($\gamma$-contraction in $\|\cdot\|_\infty$ via Banach fixed-point theorem!), value/policy iteration, TD/Q-learning, **Policy Gradient Theorem** (for discounted objective $J(\pi_\theta) = \mathbb{E}_{\rho_0}[V^{\pi_\theta}(s_0)]$ and normalized discounted state-visitation distribution $d^{\pi_\theta}_\gamma$, $\nabla_\theta J(\pi_\theta) = \frac{1}{1-\gamma}\mathbb{E}_{s \sim d^{\pi_\theta}_\gamma, a \sim \pi_\theta}[\nabla_\theta \log \pi_\theta(a \mid s) A^{\pi_\theta}(s, a)]$), variance reduction (GAE), KL-regularized policy optimization (TRPO/PPO/GRPO/DPO), and reward-hacking/identifiability failure modes.

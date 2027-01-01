@@ -368,12 +368,20 @@
   document.getElementById('close-qr').onclick = () => document.getElementById('qr-modal').classList.remove('open');
 
   async function init() {
-    const r = await fetch('/api/explorer', { headers: { 'x-board-key': TOKEN } });
-    if (!r.ok) return;
-    DATA = await r.json();
-    layoutAndDrawGraph();
-    const mle = DATA.nodes.find(n => n.concept_id === 'mathematics.statistics.mle') || DATA.nodes[0];
-    if (mle) inspectNode(mle);
+    try {
+      const r = await fetch('/api/explorer', { headers: { 'x-board-key': TOKEN } });
+      if (!r.ok) {
+        const msg = `Explorer failed to load (HTTP ${r.status}). Open with a valid ?t=<token> link from learnings or studyboard-server.`;
+        document.getElementById('inspector').textContent = msg;
+        return;
+      }
+      DATA = await r.json();
+      layoutAndDrawGraph();
+      const mle = DATA.nodes.find(n => n.concept_id === 'mathematics.statistics.mle') || DATA.nodes[0];
+      if (mle) inspectNode(mle);
+    } catch (e) {
+      document.getElementById('inspector').textContent = 'Explorer failed to load: daemon unreachable.';
+    }
   }
   window.addEventListener('load', init);
 })();

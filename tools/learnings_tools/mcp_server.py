@@ -71,40 +71,78 @@ def select_problem(
     with connect() as con:
         ts = now_iso()
         if mode == "exam":
-            sql = """
-                SELECT * FROM problems
-                WHERE pool = 'unseen_assessment' AND times_presented = 0
-                  AND (? IS NULL OR unit_id = ?)
-                ORDER BY problem_id LIMIT 1
-            """
-            row = con.execute(sql, (unit_id, unit_id)).fetchone()
-            if row is None:
-                return _json_out(
-                    {
-                        "error": "No unseen exam problems remaining in pool='unseen_assessment' for this unit.",
-                        "unit_id": unit_id,
-                    }
+            cid_filter = resolve_concept_id(con, concept_id) if concept_id else None
+            row = None
+            open_attempt_id = None
+            for _ in range(8):
+                cand_rows = con.execute(
+                    """
+                    SELECT * FROM problems
+                    WHERE pool = 'unseen_assessment' AND times_presented = 0
+                      AND (? IS NULL OR unit_id = ?)
+                    ORDER BY problem_id
+                    """,
+                    (unit_id, unit_id),
+                ).fetchall()
+                if cid_filter is not None:
+                    cand_rows = [r for r in cand_rows if cid_filter in json.loads(r["concepts_json"] or "[]")]
+                if not cand_rows:
+                    return _json_out(
+                        {
+                            "found": False,
+                            "error": "No unseen exam problems remaining in pool='unseen_assessment' matching filters.",
+                            "unit_id": unit_id,
+                            "concept_id": cid_filter,
+                        }
+                    )
+                cand = cand_rows[0]
+                cur = con.execute(
+                    """
+                    UPDATE problems
+                    SET times_presented = times_presented + 1,
+                        first_seen_at = COALESCE(first_seen_at, ?)
+                    WHERE problem_id = ? AND times_presented = 0
+                    """,
+                    (ts, cand["problem_id"]),
                 )
-        else:
-            pool_filter = "('diagnostic', 'practice')" if mode == "diagnostic" else "('practice', 'diagnostic')"
-            rows = con.execute(
-                f"""
-                SELECT * FROM problems
-                WHERE pool IN {pool_filter}
-                  AND (? IS NULL OR unit_id = ?)
-                  AND (? IS NULL OR tier = ?)
-                ORDER BY times_presented ASC, problem_id ASC
-                """,
-                (unit_id, unit_id, tier if tier != "any" else None, tier if tier != "any" else None),
-            ).fetchall()
-            if concept_id and rows:
-                cid = resolve_concept_id(con, concept_id)
-                filtered = [r for r in rows if cid in json.loads(r["concepts_json"] or "[]")]
-                rows = filtered or rows
-            row = rows[0] if rows else None
+                if cur.rowcount == 1:
+                    row = cand
+                    open_attempt_id = _mint_id("att")
+                    con.execute(
+                        """
+                        INSERT INTO problem_attempts (
+                            attempt_id, session_id, problem_id, mode, status,
+                            assistance_level, outcome, started_at
+                        ) VALUES (?, ?, ?, 'exam', 'in_progress', 'none', 'pending', ?)
+                        """,
+                        (open_attempt_id, session_id, row["problem_id"], ts),
+                    )
+                    break
+            if row is None:
+                return _json_out({"found": False, "error": "Concurrent exam problem claim contention; retry."})
+            out = dict(row)
+            out["found"] = True
+            out["open_exam_attempt_id"] = open_attempt_id
+            return _json_out(out)
+
+        pool_filter = "('diagnostic', 'practice')" if mode == "diagnostic" else "('practice', 'diagnostic')"
+        rows = con.execute(
+            f"""
+            SELECT * FROM problems
+            WHERE pool IN {pool_filter}
+              AND (? IS NULL OR unit_id = ?)
+              AND (? IS NULL OR tier = ?)
+            ORDER BY times_presented ASC, problem_id ASC
+            """,
+            (unit_id, unit_id, tier if tier != "any" else None, tier if tier != "any" else None),
+        ).fetchall()
+        if concept_id is not None:
+            cid = resolve_concept_id(con, concept_id)
+            rows = [r for r in rows if cid in json.loads(r["concepts_json"] or "[]")]
+        row = rows[0] if rows else None
 
         if row is None:
-            return _json_out({"found": False, "unit_id": unit_id, "tier": tier, "mode": mode})
+            return _json_out({"found": False, "unit_id": unit_id, "concept_id": concept_id, "tier": tier, "mode": mode})
 
         con.execute(
             """
@@ -115,23 +153,9 @@ def select_problem(
             """,
             (ts, row["problem_id"]),
         )
-        # If Exam mode, open an in_progress attempt so vault quarantine blocks solutions until submitted!
-        open_attempt_id = None
-        if mode == "exam":
-            open_attempt_id = _mint_id("att")
-            con.execute(
-                """
-                INSERT INTO problem_attempts (
-                    attempt_id, session_id, problem_id, mode, status,
-                    assistance_level, outcome, started_at
-                ) VALUES (?, ?, ?, 'exam', 'in_progress', 'none', 'pending', ?)
-                """,
-                (open_attempt_id, session_id, row["problem_id"], ts),
-            )
-
         out = dict(row)
         out["found"] = True
-        out["open_exam_attempt_id"] = open_attempt_id
+        out["open_exam_attempt_id"] = None
         return _json_out(out)
 
 
@@ -151,6 +175,7 @@ def log_attempt_and_update_mastery(
     outcome: str,
     mode: str = "problem_set",
     session_id: str | None = None,
+    attempt_id: str | None = None,
     score_fraction: float | None = None,
     error_categories: list[str] | None = None,
     culprit_concepts: list[str] | None = None,
@@ -169,6 +194,7 @@ def log_attempt_and_update_mastery(
             outcome=outcome,
             mode=mode,
             session_id=session_id,
+            attempt_id=attempt_id,
             score_fraction=score_fraction,
             error_categories=error_categories,
             culprit_concepts=culprit_concepts,
@@ -336,20 +362,10 @@ def build_paper_path(
     notes: str = "",
 ) -> str:
     """Ingest an optional research paper PDF, audit prerequisite mastery gaps, and generate a topologically ordered learning path."""
+    if pdf_path and not Path(pdf_path).expanduser().resolve().is_file():
+        raise FileNotFoundError(f"Source PDF not found: {pdf_path}")
     with connect() as con:
         sync_graph_to_db(con)
-        ingested = None
-        if pdf_path:
-            ingested = ingest_pdf(
-                con,
-                source_id=f"paper-{paper_slug}",
-                pdf_path=Path(pdf_path),
-                title=title,
-                authors=authors,
-                page_offset=page_offset,
-                academic_level="research",
-                role_notes=notes,
-            )
         path_info = create_paper_learning_path(
             con,
             paper_slug=paper_slug,
@@ -358,6 +374,20 @@ def build_paper_path(
             authors=authors,
             notes=notes,
         )
+    ingested = None
+    if pdf_path:
+        slug_clean = str(path_info["paper_course_id"]).removeprefix("paper-")
+        with connect() as con2:
+            ingested = ingest_pdf(
+                con2,
+                source_id=f"paper-{slug_clean}",
+                pdf_path=Path(pdf_path),
+                title=title,
+                authors=authors,
+                page_offset=page_offset,
+                academic_level="research",
+                role_notes=notes,
+            )
     return _json_out(path_info | ({"ingested_pdf": ingested} if ingested else {}))
 
 

@@ -8,7 +8,7 @@ This course bridges undergraduate probability into the mathematical statistics e
 2. George Casella and Roger L. Berger, *Statistical Inference*, 2nd ed. (2002): theorem hypotheses, regularity counterexamples, Rao-Blackwell and Lehmann-Scheffe proofs, and analytical problem sets.
 3. Philippe Rigollet, *MIT 18.650 Fundamentals of Statistics* lecture notes: open-access mathematical statistics notes oriented toward modern data science and ML.
 
-Ingest any local PDFs you own with `./bin/learnings ingest ...` to enable exact page-calibrated retrieval during tutoring.
+Ingest any local PDFs you own with `~/bin/learnings ingest ...` (or `learnings ingest ...` on `PATH`) to enable exact page-calibrated retrieval during tutoring.
 
 ## Unit sequence
 - Unit 00 (Diagnostic and Probability Bridge): tower property and $L^2$ projection view of $\mathbb{E}[Y \mid X]$, Law of Total Variance, multivariate Jacobian transformations, MGFs and characteristic functions.

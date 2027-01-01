@@ -6,10 +6,10 @@
 ### `stat.mle.p01` · Foundational · Pool: `diagnostic`
 - **Concepts:** `mathematics.statistics.mle`, `mathematics.statistics.fisher_information_crlb`
 - **Verified:** `sympy:unit-04-verify.py::verify_p01_uniform_boundary`
-- **Prompt:** Let $X_1, \dots, X_n \stackrel{\text{i.i.d.}}{\sim} \operatorname{Unif}(0, \theta)$ with unknown $\theta > 0$ (cf. Wasserman Exercise 9.14 #4, printed p. 147; Casella & Berger Example 7.2.6).
+- **Prompt:** Let $X_1, \dots, X_n \stackrel{\text{i.i.d.}}{\sim} \operatorname{Unif}(0, \theta)$ with unknown $\theta > 0$ (cf. Wasserman Ch. 9 exercises; Casella & Berger §7.2 boundary MLE discussion).
   1. Write the exact likelihood $L_n(\theta; x_{1:n})$ using an indicator function, explain why setting $\frac{d}{d\theta}\log L_n(\theta) = 0$ fails, and determine $\hat{\theta}_{\mathrm{MLE}}$.
   2. Compute $\mathbb{E}_\theta[\hat{\theta}_{\mathrm{MLE}}]$, its bias, and $\operatorname{MSE}_\theta(\hat{\theta}_{\mathrm{MLE}})$. Construct the bias-corrected estimator $\tilde{\theta}_n = \frac{n+1}{n}\hat{\theta}_{\mathrm{MLE}}$ and compute $\operatorname{Var}_\theta(\tilde{\theta}_n)$.
-  3. Notice that if you naively compute $\mathbb{E}_\theta\left[\left(\frac{\partial}{\partial \theta}\log p_\theta(X_1)\right)^2\right]$ inside $(0, \theta)$, you get $1/\theta^2$, which would falsely predict a Cramér-Rao bound of $\theta^2 / n$, whereas $\operatorname{Var}_\theta(\tilde{\theta}_n)$ scales like $O(1/n^2)$! Pinpoint the exact step in the Cramér-Rao proof (Casella & Berger Eq. 7.3.7, p. 336) that breaks, and find the non-degenerate limiting distribution of $n(\theta - \hat{\theta}_{\mathrm{MLE}})$ as $n \to \infty$.
+  3. Notice that if you naively compute $\mathbb{E}_\theta\left[\left(\frac{\partial}{\partial \theta}\log p_\theta(X_1)\right)^2\right]$ inside $(0, \theta)$, you get $1/\theta^2$, which would falsely predict a Cramér-Rao bound of $\theta^2 / n$, whereas $\operatorname{Var}_\theta(\tilde{\theta}_n)$ scales like $O(1/n^2)$! Pinpoint the exact step in the Cramér-Rao proof (Casella & Berger §7.3.2) that breaks, and find the non-degenerate limiting distribution of $n(\theta - \hat{\theta}_{\mathrm{MLE}})$ as $n \to \infty$.
 
 ### `stat.mle.p02` · Intermediate · Pool: `practice`
 - **Concepts:** `mathematics.statistics.mle`, `mathematics.statistics.fisher_information_crlb`
@@ -37,7 +37,7 @@
 ### `stat.mle.p05` · Challenge · Pool: `practice`
 - **Concepts:** `mathematics.statistics.mle`
 - **Verified:** `sympy:unit-04-verify.py::verify_p05_neyman_scott`
-- **Prompt (High-Dimensional Failure of MLE — Neyman-Scott Paradox):** Suppose we observe $n$ independent pairs $(X_{i1}, X_{i2})$ for $i = 1, \dots, n$, where $X_{i1}, X_{i2} \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(\mu_i, \sigma^2)$ with a **distinct** unknown mean $\mu_i \in \mathbb{R}$ for each pair and a **shared** variance $\sigma^2 > 0$ (total parameters $d = n + 1$ growing with sample size $2n$, cf. Wasserman §12.5 warning on p. 201).
+- **Prompt (High-Dimensional Failure of MLE — Neyman-Scott Paradox):** Suppose we observe $n$ independent pairs $(X_{i1}, X_{i2})$ for $i = 1, \dots, n$, where $X_{i1}, X_{i2} \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(\mu_i, \sigma^2)$ with a **distinct** unknown mean $\mu_i \in \mathbb{R}$ for each pair and a **shared** variance $\sigma^2 > 0$ (total parameters $d = n + 1$ growing with sample size $2n$, cf. Wasserman Ch. 12 nuisance-parameter discussion).
   1. Derive the joint MLE $(\hat{\mu}_1, \dots, \hat{\mu}_n, \hat{\sigma}^2_{\mathrm{MLE}})$ across all $n + 1$ parameters.
   2. Prove that as $n \to \infty$, $\hat{\sigma}^2_{\mathrm{MLE}} \xrightarrow{p} \frac{1}{2}\sigma^2 \neq \sigma^2$ — i.e., **the MLE is inconsistent**! Explain why this does not contradict the fixed-dimension consistency theorem, and construct a simple consistent estimator of $\sigma^2$.
 

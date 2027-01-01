@@ -15,8 +15,8 @@ Introductory statistics courses often reduce maximum likelihood to setting $\fra
 |---|---|---|
 | Statistical model | $\mathcal{P} = \{P_\theta : \theta \in \Theta \subseteq \mathbb{R}^d\}$, density $p_\theta = dP_\theta/d\mu$ | Wasserman §9.1; Casella & Berger §7.1 |
 | Likelihood and log-likelihood | $L_n(\theta) = \prod_{i=1}^n p_\theta(X_i)$, $\ell_n(\theta) = \log L_n(\theta)$, $\bar{\ell}_n(\theta) = \frac{1}{n}\ell_n(\theta)$ | Casella & Berger §7.2.2; Wasserman §9.3 |
-| Score vector | $s(\theta; x) = \nabla_\theta \log p_\theta(x)$, $S_n(\theta) = \sum_{i=1}^n s(\theta; X_i)$ | Wasserman §9.6; Casella & Berger §7.3.2 |
-| Fisher Information (1 obs.) | $I_1(\theta) = \operatorname{Cov}_\theta(s(\theta; X)) = -\mathbb{E}_\theta[\nabla_\theta^2 \log p_\theta(X)]$ (under regularity) | Wasserman §9.6; Casella & Berger §7.3.2 |
+| Score vector | $s(\theta; x) = \nabla_\theta \log p_\theta(x)$, $S_n(\theta) = \sum_{i=1}^n s(\theta; X_i)$ | Wasserman §9.7; Casella & Berger §7.3.2 |
+| Fisher Information (1 obs.) | $I_1(\theta) = \operatorname{Cov}_\theta(s(\theta; X)) = -\mathbb{E}_\theta[\nabla_\theta^2 \log p_\theta(X)]$ (under regularity) | Wasserman §9.7; Casella & Berger §7.3.2 |
 
 ## 3. Derivations to reconstruct without notes
 

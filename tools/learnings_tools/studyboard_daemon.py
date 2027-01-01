@@ -224,9 +224,38 @@ def _render_and_publish(doc: dict[str, Any], page_1based: int | None = None) -> 
     return views | {"page": cur_idx + 1, "total_pages": len(pages)}
 
 
-def _explorer_payload() -> dict[str, Any]:
+_LAST_GRAPH_SIGNATURE: tuple[str, int, int] | None = None
+
+
+def _graph_source_signature() -> tuple[str, int, int]:
+    rroot = repo_root()
+    files = [*sorted((rroot / "subjects").rglob("*.md")), *sorted((rroot / "curricula").rglob("*.yaml")), *sorted((rroot / "curricula").rglob("problems.md"))]
+    max_ns = max((f.stat().st_mtime_ns for f in files if f.is_file()), default=0)
+    return (str(rroot), len(files), max_ns)
+
+
+def _contained_file(base: Path, rel: str) -> Path | None:
+    """Resolve `rel` under `base` and return the file only if strictly contained inside `base`."""
+    try:
+        base_r = base.resolve()
+        cand = (base_r / rel.lstrip("/\\")).resolve()
+    except OSError:
+        return None
+    return cand if cand.is_relative_to(base_r) and cand.is_file() else None
+
+
+def _explorer_payload(force_sync: bool = False) -> dict[str, Any]:
+    global _LAST_GRAPH_SIGNATURE
+    sig = _graph_source_signature()
     with connect() as con:
-        sync_graph_to_db(con)
+        n_existing = con.execute("SELECT COUNT(*) AS n FROM concepts").fetchone()["n"]
+        if force_sync or n_existing == 0 or _LAST_GRAPH_SIGNATURE != sig:
+            try:
+                sync_graph_to_db(con)
+                _LAST_GRAPH_SIGNATURE = sig
+            except Exception:
+                if n_existing == 0:
+                    raise
         outer_ids = {f["concept_id"] for f in compute_outer_fringe(con)}
         now_str = time.strftime("%Y-%m-%dT%H:%M:%S")
         due_ids = {
@@ -331,9 +360,10 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
     def _check_auth(self, query: dict[str, list[str]]) -> bool:
         if not self.token:
             return False
-        hdr = self.headers.get("x-board-key", "").strip()
-        qtok = (query.get("t") or [""])[0].strip()
-        return hmac.compare_digest(hdr, self.token) or hmac.compare_digest(qtok, self.token)
+        hdr_b = self.headers.get("x-board-key", "").strip().encode("utf-8", errors="surrogatepass")
+        qtok_b = (query.get("t") or [""])[0].strip().encode("utf-8", errors="surrogatepass")
+        tok_b = self.token.encode("utf-8")
+        return hmac.compare_digest(hdr_b, tok_b) or hmac.compare_digest(qtok_b, tok_b)
 
     def _send_bytes(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
@@ -366,12 +396,8 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/static/"):
             rel = path[len("/static/") :]
-            if ".." in Path(rel).parts:
-                return self._send_json(403, {"error": "invalid path"})
-            candidate = STATIC_DIR / rel
-            if not candidate.is_file():
-                candidate = _active_dir() / "refs" / rel
-            if not candidate.is_file():
+            candidate = _contained_file(STATIC_DIR, rel) or _contained_file(_active_dir() / "refs", rel)
+            if candidate is None:
                 return self._send_json(404, {"error": "not found"})
             ctype = mimetypes.guess_type(str(candidate))[0] or "application/octet-stream"
             return self._send_bytes(200, candidate.read_bytes(), ctype)

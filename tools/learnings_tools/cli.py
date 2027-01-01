@@ -128,18 +128,10 @@ def cmd_discover(args: argparse.Namespace) -> None:
 
 
 def cmd_paper_path(args: argparse.Namespace) -> None:
+    if args.pdf and not Path(args.pdf).expanduser().resolve().is_file():
+        raise FileNotFoundError(f"Source PDF not found: {args.pdf}")
     with connect() as con:
         sync_graph_to_db(con)
-        if args.pdf:
-            ingest_pdf(
-                con,
-                source_id=f"paper-{args.slug}",
-                pdf_path=Path(args.pdf),
-                title=args.title,
-                authors=args.authors,
-                page_offset=args.offset,
-                academic_level="research",
-            )
         res = create_paper_learning_path(
             con,
             paper_slug=args.slug,
@@ -148,6 +140,20 @@ def cmd_paper_path(args: argparse.Namespace) -> None:
             authors=args.authors,
             notes=args.notes,
         )
+    if args.pdf:
+        slug_clean = str(res["paper_course_id"]).removeprefix("paper-")
+        with connect() as con2:
+            ing = ingest_pdf(
+                con2,
+                source_id=f"paper-{slug_clean}",
+                pdf_path=Path(args.pdf),
+                title=args.title,
+                authors=args.authors,
+                page_offset=args.offset,
+                academic_level="research",
+                role_notes=args.notes,
+            )
+        res["ingested_pdf"] = ing
     print(json.dumps(res, indent=2))
 
 

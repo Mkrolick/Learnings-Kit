@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Machine verification of every analytical result and grading rubric in stat-ml-honors Unit 04."""
+"""Symbolic and numerical checks for key analytical results in stat-ml-honors Unit 04."""
 from __future__ import annotations
 
 import math
@@ -73,11 +73,20 @@ def verify_p04_misspecified_sandwich() -> None:
 
 def verify_p05_neyman_scott() -> None:
     x1, x2, mu, s2 = sp.symbols("x1 x2 mu s2", real=True, positive=True)
+    n = sp.Symbol("n", integer=True, positive=True)
     ss = (x1 - mu) ** 2 + (x2 - mu) ** 2
     mu_hat = sp.solve(sp.diff(ss, mu), mu)[0]
     assert sp.simplify(mu_hat - (x1 + x2) / 2) == 0
     resid = sp.simplify(ss.subs(mu, mu_hat))
     assert sp.simplify(resid - ((x1 - x2) ** 2) / 2) == 0
+    # Each D_i = X_{i1} - X_{i2} ~ N(0, 2*s2) has E[D_i^2] = 2*s2, so E[resid] = s2.
+    # Joint log-likelihood over 2n observations: -n*log(s2) - (1/(2*s2)) * sum_{i=1}^n resid_i
+    sum_resid = sp.Symbol("sum_resid", positive=True)
+    ll_s2 = -n * sp.log(s2) - sum_resid / (2 * s2)
+    s2_mle = sp.solve(sp.diff(ll_s2, s2), s2)[0]
+    assert sp.simplify(s2_mle - sum_resid / (2 * n)) == 0
+    e_s2_mle = sp.simplify(s2_mle.subs(sum_resid, n * s2))
+    assert sp.simplify(e_s2_mle - s2 / 2) == 0
 
 
 def verify_e01_pareto_exam() -> None:
@@ -105,7 +114,7 @@ def run_all() -> None:
     verify_p04_misspecified_sandwich()
     verify_p05_neyman_scott()
     verify_e01_pareto_exam()
-    print("ALL 6 UNIT 04 PROBLEMS VERIFIED SYMBOLICALLY (OK)")
+    print("UNIT 04 SYMBOLIC & NUMERICAL CHECKS PASSED (OK)")
 
 
 if __name__ == "__main__":

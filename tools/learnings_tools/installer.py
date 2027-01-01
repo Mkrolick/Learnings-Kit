@@ -74,6 +74,47 @@ def _atomic_write_json(path: Path, data: dict[str, Any], default_mode: int = 0o6
         raise
 
 
+def _strip_json_comments(text: str) -> str:
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _extract_opencode_servers(mcp_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for k, v in mcp_obj.items():
+        if k not in ("servers", "timeout") and isinstance(v, dict):
+            out[k] = v
+    servers_val = mcp_obj.get("servers")
+    if isinstance(servers_val, dict) and servers_val.get("type") not in ("local", "remote"):
+        for k, v in servers_val.items():
+            if isinstance(v, dict):
+                out[k] = v
+    return out
+
+
 def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = True) -> dict[str, Any]:
     """Link skills and register learnings-mcp + studyboard-mcp across installed coding agents."""
     home = Path.home()
@@ -83,6 +124,7 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
     studyboard_mcp_bin = str(bin_dir / "studyboard-mcp")
 
     actions: list[str] = []
+    warnings: list[str] = []
     skill_names = ["learn", "curriculum-architect"]
     if include_socratic_tutor and (sroot / "socratic-tutor" / "SKILL.md").exists():
         skill_names.append("socratic-tutor")
@@ -158,36 +200,78 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
         if changed and not dry_run:
             _atomic_write_json(agy_mcp, data)
 
-    # 5. OpenCode (~/.config/opencode/opencode.json)
+    # 5. OpenCode (~/.config/opencode/opencode.json or opencode.jsonc, V2 mcp.servers schema)
     oc_dir = home / ".config" / "opencode"
     oc_json = oc_dir / "opencode.json"
+    oc_jsonc = oc_dir / "opencode.jsonc"
     if oc_dir.exists() or shutil.which("opencode"):
-        if oc_json.exists() or not (oc_dir / "opencode.jsonc").exists():
-            data = json.loads(oc_json.read_text(encoding="utf-8")) if oc_json.exists() else {}
-            mcp_block = data.setdefault("mcp", {})
-            servers = mcp_block.setdefault("servers", {}) if "servers" in mcp_block or not mcp_block else mcp_block
-            changed = False
-            for k, spec in servers_stdio.items():
-                oc_spec = {"type": "local", "command": [spec["command"]], "enabled": True}
-                cur_cmd = servers.get(k, {}).get("command")
-                if cur_cmd not in (spec["command"], [spec["command"]]):
-                    servers[k] = oc_spec
-                    changed = True
-                    actions.append(f"opencode: register {k} in {oc_json}")
-            if changed and not dry_run:
-                _atomic_write_json(oc_json, data)
+        cfg_path = oc_jsonc if (oc_jsonc.exists() and not oc_json.exists()) else oc_json
+        text = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+        parsed_oc: dict[str, Any] | None = None
+        try:
+            loaded = json.loads(text) if text.strip() else {"$schema": "https://opencode.ai/config.json"}
+            if isinstance(loaded, dict):
+                parsed_oc = loaded
+            else:
+                warnings.append(f"opencode: {cfg_path} root is not a JSON object; register learnings-mcp and studyboard-mcp manually")
+        except ValueError:
+            try:
+                commentless = json.loads(_strip_json_comments(text))
+                existing_in_jsonc = (
+                    _extract_opencode_servers(commentless.get("mcp", {}))
+                    if isinstance(commentless, dict) and isinstance(commentless.get("mcp"), dict)
+                    else {}
+                )
+                missing_oc = [
+                    k for k, spec in servers_stdio.items()
+                    if existing_in_jsonc.get(k, {}).get("command") not in (spec["command"], [spec["command"]])
+                ]
+                if missing_oc:
+                    warnings.append(
+                        f"opencode: {cfg_path} contains JSONC comments (preserved); add {', '.join(missing_oc)} under mcp.servers manually"
+                    )
+            except ValueError as exc:
+                warnings.append(f"opencode: {cfg_path} is not valid JSON/JSONC ({exc}); skipped OpenCode MCP registration")
 
-    # 6. Codex CLI (`codex mcp add`)
+        if parsed_oc is not None:
+            mcp_block = parsed_oc.setdefault("mcp", {})
+            if isinstance(mcp_block, dict):
+                existing_all = _extract_opencode_servers(mcp_block)
+                other_path = oc_jsonc if cfg_path == oc_json else oc_json
+                if other_path.exists():
+                    try:
+                        other_cfg = json.loads(_strip_json_comments(other_path.read_text(encoding="utf-8")))
+                        if isinstance(other_cfg, dict) and isinstance(other_cfg.get("mcp"), dict):
+                            existing_all = {**_extract_opencode_servers(other_cfg["mcp"]), **existing_all}
+                    except (OSError, ValueError):
+                        pass
+                servers = mcp_block.setdefault("servers", {})
+                if isinstance(servers, dict) and servers.get("type") not in ("local", "remote"):
+                    changed = False
+                    for k, spec in servers_stdio.items():
+                        oc_spec = {"type": "local", "command": [spec["command"]]}
+                        cur_entry = existing_all.get(k, {})
+                        if cur_entry.get("command") != [spec["command"]] or "enabled" in cur_entry:
+                            if k in mcp_block and k != "servers":
+                                mcp_block.pop(k, None)
+                            servers[k] = oc_spec
+                            changed = True
+                            actions.append(f"opencode: register {k} in {cfg_path}")
+                    if changed and not dry_run:
+                        _atomic_write_json(cfg_path, parsed_oc)
+
+    # 6. Codex CLI (`codex mcp list --json` + `codex mcp add`)
     codex_bin = shutil.which("codex")
     if codex_bin and (home / ".codex").exists():
-        listed = subprocess.run([codex_bin, "mcp", "list"], capture_output=True, text=True, timeout=15, check=False)
+        listed = subprocess.run([codex_bin, "mcp", "list", "--json"], capture_output=True, text=True, timeout=15, check=False)
         if listed.returncode != 0:
             err = (listed.stderr or listed.stdout).strip()
-            raise RuntimeError(f"codex mcp list failed (rc={listed.returncode}): {err}")
-        existing_out = listed.stdout
+            raise RuntimeError(f"codex mcp list --json failed (rc={listed.returncode}): {err}")
+        parsed_codex = json.loads(listed.stdout or "[]")
+        existing_names = {str(item.get("name", "")) for item in parsed_codex if isinstance(item, dict)}
         codex_errors: list[str] = []
         for k, spec in servers_stdio.items():
-            if k not in existing_out:
+            if k not in existing_names:
                 if dry_run:
                     actions.append(f"codex: codex mcp add {k} -- {spec['command']}")
                 else:
@@ -206,4 +290,10 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
         if codex_errors:
             raise RuntimeError("codex mcp add failed for " + "; ".join(codex_errors))
 
-    return {"dry_run": dry_run, "actions": actions or ["already configured across detected agents"]}
+    result: dict[str, Any] = {
+        "dry_run": dry_run,
+        "actions": actions or (["incomplete: manual step required"] if warnings else ["already configured across detected agents"]),
+    }
+    if warnings:
+        result["warnings"] = warnings
+    return result

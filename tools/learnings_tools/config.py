@@ -96,7 +96,7 @@ def data_root() -> Path:
         p = Path(env).expanduser().resolve()
     else:
         p = Path.home() / "LearningsData"
-    p.mkdir(parents=True, exist_ok=True)
+    p.mkdir(mode=0o700, parents=True, exist_ok=True)
     return p
 
 

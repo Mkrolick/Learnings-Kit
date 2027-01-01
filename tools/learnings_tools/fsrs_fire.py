@@ -102,7 +102,13 @@ def fsrs_step(
     d_prime = d + delta_d * ((10.0 - d) / 9.0)
     new_d = _clamp(w[7] * d0_easy + (1.0 - w[7]) * d_prime, 1.0, 10.0)
 
-    if g == 1:
+    if elapsed_days < 1.0:
+        # FSRS-6 short-term (same-day) stability update using w[17..19]
+        s_short = s * math.exp(w[17] * (g - 3.0 + w[18])) * (s ** (-w[19]))
+        if g >= 3:
+            s_short = max(s, s_short)
+        new_s = _clamp(s_short, 0.1, 3650.0)
+    elif g == 1:
         # Lapse / forgotten
         s_fail = (
             w[11]
@@ -186,15 +192,32 @@ def update_schedule_with_fire(
 
     # If failure was strictly caused by a known prerequisite culprit, hold advanced node steady
     # (short recheck in 1 day) and apply explicit lapse to the culprit prerequisite(s).
-    if grade == 1 and culprits and cur is not None:
+    if grade == 1 and culprits:
+        penalized = [_apply_culprit_lapse(con, culp, now_dt) for culp in culprits]
         recheck_due = (now_dt + timedelta(days=1.0)).isoformat(timespec="seconds")
+        if cur is not None:
+            con.execute(
+                "UPDATE fsrs_schedules SET due_at = ?, last_review_at = ? WHERE schedule_id = ?",
+                (recheck_due, ts, sched_id),
+            )
+            return {
+                "schedule_id": sched_id,
+                "held_for_prerequisite_remediation": True,
+                "due_at": recheck_due,
+                "culprits_penalized": penalized,
+                "fire_propagated": [],
+            }
+        s_init, d_init = initial_state(2)
         con.execute(
-            "UPDATE fsrs_schedules SET due_at = ?, last_review_at = ? WHERE schedule_id = ?",
-            (recheck_due, ts, sched_id),
+            """
+            INSERT INTO fsrs_schedules (
+                schedule_id, concept_id, academic_level, knowledge_type,
+                stability, difficulty, last_review_at, due_at,
+                implicit_credit_acc, reps, lapses
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.0, 1, 0)
+            """,
+            (sched_id, concept_id, academic_level, knowledge_type, s_init, d_init, ts, recheck_due),
         )
-        penalized = []
-        for culp in culprits:
-            penalized.append(_apply_culprit_lapse(con, culp, now_dt))
         return {
             "schedule_id": sched_id,
             "held_for_prerequisite_remediation": True,
@@ -498,13 +521,20 @@ def _push_single_nextup_block(title: str, est_minutes: int) -> dict[str, Any]:
                 if str(it.get("title", "")).startswith("Learnings:") and not it.get("done"):
                     tid = it.get("id")
                     if tid:
-                        subprocess.run(
+                        updated = subprocess.run(
                             ["nextup", "set", str(tid), "--est", f"{est_minutes}m", "--when", "today"],
                             capture_output=True,
                             text=True,
                             timeout=8,
                             check=False,
                         )
+                        if updated.returncode != 0:
+                            return {
+                                "action": "error",
+                                "id": tid,
+                                "returncode": updated.returncode,
+                                "reason": (updated.stderr or updated.stdout).strip(),
+                            }
                         return {"action": "updated_existing", "id": tid, "est_minutes": est_minutes}
         added = subprocess.run(
             ["nextup", "add", title, "--est", str(est_minutes), "--when", "today"],
