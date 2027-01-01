@@ -63,15 +63,16 @@ def start_or_resume_session(
 def select_problem(
     unit_id: str | None = None,
     concept_id: str | None = None,
-    tier: str = "intermediate",
+    tier: str | None = None,
     mode: str = "problem_set",
     session_id: str | None = None,
 ) -> str:
-    """Select an appropriate verified problem. Enforces strictly unseen problems (`times_presented == 0`) in Exam mode."""
+    """Select a verified problem. Non-exam modes default to `tier='intermediate'`; Exam mode enforces unseen items (`times_presented == 0`) across all exam tiers unless `tier` is explicitly supplied."""
     with connect() as con:
         ts = now_iso()
         if mode == "exam":
             cid_filter = resolve_concept_id(con, concept_id) if concept_id else None
+            exam_tier_filter = tier if (tier is not None and tier != "any") else None
             row = None
             open_attempt_id = None
             for _ in range(8):
@@ -80,9 +81,10 @@ def select_problem(
                     SELECT * FROM problems
                     WHERE pool = 'unseen_assessment' AND times_presented = 0
                       AND (? IS NULL OR unit_id = ?)
+                      AND (? IS NULL OR tier = ?)
                     ORDER BY problem_id
                     """,
-                    (unit_id, unit_id),
+                    (unit_id, unit_id, exam_tier_filter, exam_tier_filter),
                 ).fetchall()
                 if cid_filter is not None:
                     cand_rows = [r for r in cand_rows if cid_filter in json.loads(r["concepts_json"] or "[]")]
@@ -93,6 +95,7 @@ def select_problem(
                             "error": "No unseen exam problems remaining in pool='unseen_assessment' matching filters.",
                             "unit_id": unit_id,
                             "concept_id": cid_filter,
+                            "tier": exam_tier_filter,
                         }
                     )
                 cand = cand_rows[0]
@@ -125,6 +128,8 @@ def select_problem(
             out["open_exam_attempt_id"] = open_attempt_id
             return _json_out(out)
 
+        effective_tier = "intermediate" if tier is None else tier
+        tier_param = effective_tier if effective_tier != "any" else None
         pool_filter = "('diagnostic', 'practice')" if mode == "diagnostic" else "('practice', 'diagnostic')"
         rows = con.execute(
             f"""
@@ -134,7 +139,7 @@ def select_problem(
               AND (? IS NULL OR tier = ?)
             ORDER BY times_presented ASC, problem_id ASC
             """,
-            (unit_id, unit_id, tier if tier != "any" else None, tier if tier != "any" else None),
+            (unit_id, unit_id, tier_param, tier_param),
         ).fetchall()
         if concept_id is not None:
             cid = resolve_concept_id(con, concept_id)
@@ -142,7 +147,7 @@ def select_problem(
         row = rows[0] if rows else None
 
         if row is None:
-            return _json_out({"found": False, "unit_id": unit_id, "concept_id": concept_id, "tier": tier, "mode": mode})
+            return _json_out({"found": False, "unit_id": unit_id, "concept_id": concept_id, "tier": effective_tier, "mode": mode})
 
         con.execute(
             """

@@ -188,11 +188,13 @@ def update_schedule_with_fire(
         "SELECT * FROM fsrs_schedules WHERE schedule_id = ?", (sched_id,)
     ).fetchone()
 
-    culprits = [c for c in (culprit_concepts or []) if c != concept_id]
+    raw_culprits = list(culprit_concepts or [])
+    self_is_culprit = concept_id in raw_culprits
+    culprits = [c for c in raw_culprits if c != concept_id]
 
-    # If failure was strictly caused by a known prerequisite culprit, hold advanced node steady
-    # (short recheck in 1 day) and apply explicit lapse to the culprit prerequisite(s).
-    if grade == 1 and culprits:
+    # If failure was strictly caused by a distinct prerequisite culprit (and the tested concept itself
+    # is NOT an identified culprit), hold advanced node steady (1-day recheck) and penalize culprits.
+    if grade == 1 and culprits and not self_is_culprit:
         penalized = [_apply_culprit_lapse(con, culp, now_dt) for culp in culprits]
         recheck_due = (now_dt + timedelta(days=1.0)).isoformat(timespec="seconds")
         if cur is not None:
@@ -225,6 +227,10 @@ def update_schedule_with_fire(
             "culprits_penalized": penalized,
             "fire_propagated": [],
         }
+
+    # If both the tested concept and distinct prerequisites were culprits, penalize those prerequisites too
+    # while applying the ordinary grade-1 lapse update to `concept_id` below.
+    also_penalized = [_apply_culprit_lapse(con, culp, now_dt) for culp in culprits] if (grade == 1 and culprits) else []
 
     if cur is None:
         s_new, d_new = initial_state(grade)

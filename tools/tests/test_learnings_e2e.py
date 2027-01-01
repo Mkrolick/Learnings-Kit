@@ -359,6 +359,17 @@ def test_studyboard_http_daemon_and_mcp_roundtrip(tmp_path: Path, monkeypatch: p
         with pytest.raises(urllib.error.HTTPError) as exc_auth:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state?t=%C3%A9", timeout=5)
         assert exc_auth.value.code == 403
+
+        # Stale strokes save for an older problem_id/attempt_id must be rejected with 409 Conflict
+        stale_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/strokes",
+            data=json.dumps({"cur": 0, "pages": [[]], "problem_id": "old.prob", "attempt_id": "att_old"}).encode("utf-8"),
+            method="PUT",
+            headers={"x-board-key": tok, "content-type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_stale:
+            urllib.request.urlopen(stale_req, timeout=5)
+        assert exc_stale.value.code == 409
     finally:
         srv.shutdown()
         srv.server_close()

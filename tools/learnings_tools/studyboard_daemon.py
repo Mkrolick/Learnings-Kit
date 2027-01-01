@@ -1,6 +1,7 @@
 """StudyBoard v2 + Local Knowledge Explorer HTTP daemon (:8765) with offline KaTeX, QR pairing, and attempt history."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import io
@@ -224,14 +225,27 @@ def _render_and_publish(doc: dict[str, Any], page_1based: int | None = None) -> 
     return views | {"page": cur_idx + 1, "total_pages": len(pages)}
 
 
-_LAST_GRAPH_SIGNATURE: tuple[str, int, int] | None = None
+_LAST_GRAPH_SIGNATURE: tuple[str, int, str] | None = None
 
 
-def _graph_source_signature() -> tuple[str, int, int]:
+def _graph_source_signature() -> tuple[str, int, str]:
     rroot = repo_root()
-    files = [*sorted((rroot / "subjects").rglob("*.md")), *sorted((rroot / "curricula").rglob("*.yaml")), *sorted((rroot / "curricula").rglob("problems.md"))]
-    max_ns = max((f.stat().st_mtime_ns for f in files if f.is_file()), default=0)
-    return (str(rroot), len(files), max_ns)
+    files = [
+        *sorted((rroot / "subjects").rglob("*.md")),
+        *sorted((rroot / "curricula").rglob("*.yaml")),
+        *sorted((rroot / "curricula").rglob("problems.md")),
+    ]
+    h = hashlib.sha256()
+    count = 0
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        rel = f.relative_to(rroot).as_posix()
+        h.update(f"{rel}\0{st.st_mtime_ns}\0{st.st_size}\n".encode("utf-8"))
+        count += 1
+    return (str(rroot), count, h.hexdigest())
 
 
 def _contained_file(base: Path, rel: str) -> Path | None:
@@ -254,6 +268,7 @@ def _explorer_payload(force_sync: bool = False) -> dict[str, Any]:
                 sync_graph_to_db(con)
                 _LAST_GRAPH_SIGNATURE = sig
             except Exception:
+                con.rollback()
                 if n_existing == 0:
                     raise
         outer_ids = {f["concept_id"] for f in compute_outer_fringe(con)}
@@ -470,16 +485,33 @@ class StudyBoardHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/strokes":
             body = self._read_json()
-            if not body or not isinstance(body.get("pages"), list):
-                return self._send_json(400, {"error": "invalid strokes payload"})
+            if (
+                not body
+                or not isinstance(body.get("pages"), list)
+                or not body["pages"]
+                or not isinstance(body.get("problem_id"), str)
+                or not isinstance(body.get("attempt_id"), str)
+            ):
+                return self._send_json(400, {"error": "invalid strokes payload (pages, problem_id, and attempt_id required)"})
             with STATE_LOCK:
                 cur_doc = load_doc()
+                cur_prob = cur_doc.get("problem_id", "scratch")
+                cur_att = cur_doc.get("attempt_id", "att_init")
+                if body["problem_id"] != cur_prob or body["attempt_id"] != cur_att:
+                    return self._send_json(
+                        409,
+                        {
+                            "error": "stale board document",
+                            "current_problem_id": cur_prob,
+                            "current_attempt_id": cur_att,
+                        },
+                    )
                 new_rev = int(cur_doc.get("rev", 0)) + 1
                 doc = {
                     "rev": new_rev,
                     "cur": max(0, min(len(body["pages"]) - 1, int(body.get("cur", 0)))),
-                    "problem_id": cur_doc.get("problem_id", "scratch"),
-                    "attempt_id": cur_doc.get("attempt_id", "att_init"),
+                    "problem_id": cur_prob,
+                    "attempt_id": cur_att,
                     "pages": body["pages"],
                     "saved_at": time.time(),
                 }

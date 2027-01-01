@@ -364,14 +364,24 @@
   }
   async function flushSave() {
     if (!dirty) return; dirty = false;
+    const payload = {
+      cur: doc.cur,
+      pages: doc.pages,
+      problem_id: doc.problem_id || 'scratch',
+      attempt_id: doc.attempt_id || 'att_init'
+    };
     try {
       const r = await api('/api/strokes', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cur: doc.cur, pages: doc.pages })
+        body: JSON.stringify(payload)
       });
       if (r.ok) { const j = await r.json(); doc.rev = j.rev; statusEl.textContent = 'saved ✓'; }
-      else { dirty = true; statusEl.textContent = 'error ' + r.status; }
+      else if (r.status === 409 || r.status === 400) {
+        dirty = false;
+        statusEl.textContent = 'board updated – synced';
+        await syncState(true);
+      } else { dirty = true; statusEl.textContent = 'error ' + r.status; setTimeout(flushSave, 2500); }
     } catch (e) {
       dirty = true; statusEl.textContent = 'offline – retrying';
       setTimeout(flushSave, 2500);

@@ -249,12 +249,22 @@ def install_into_agents(dry_run: bool = False, include_socratic_tutor: bool = Tr
                 if isinstance(servers, dict) and servers.get("type") not in ("local", "remote"):
                     changed = False
                     for k, spec in servers_stdio.items():
-                        oc_spec = {"type": "local", "command": [spec["command"]]}
                         cur_entry = existing_all.get(k, {})
-                        if cur_entry.get("command") != [spec["command"]] or "enabled" in cur_entry:
+                        if cur_entry.get("command") != [spec["command"]] or "enabled" in cur_entry or k in mcp_block:
+                            merged = {
+                                ek: ev
+                                for ek, ev in cur_entry.items()
+                                if ek not in ("enabled", "args", "env", "command", "type")
+                            }
+                            if "environment" not in merged and isinstance(cur_entry.get("env"), dict) and cur_entry["env"]:
+                                merged["environment"] = dict(cur_entry["env"])
+                            if cur_entry.get("enabled") is False and "disabled" not in merged:
+                                merged["disabled"] = True
+                            merged["type"] = "local"
+                            merged["command"] = [spec["command"]]
                             if k in mcp_block and k != "servers":
                                 mcp_block.pop(k, None)
-                            servers[k] = oc_spec
+                            servers[k] = merged
                             changed = True
                             actions.append(f"opencode: register {k} in {cfg_path}")
                     if changed and not dry_run:

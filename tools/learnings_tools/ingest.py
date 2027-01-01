@@ -1,14 +1,18 @@
 """Math-aware document ingestion, printed-page calibration, hybrid FTS5 search, and scanned page rendering."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import pymupdf as fitz
 import yaml
@@ -88,6 +92,25 @@ def detect_pdf_text_and_offset(doc: fitz.Document) -> tuple[bool, int]:
     return has_text, offset
 
 
+_INGEST_THREAD_LOCKS_GUARD = threading.Lock()
+_INGEST_THREAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+@contextmanager
+def _source_ingest_lock(dest_dir: Path, source_id: str) -> Iterator[None]:
+    """Serialize staging, DB indexing, commit, and atomic PDF replacement per source_id across threads and processes."""
+    with _INGEST_THREAD_LOCKS_GUARD:
+        tlock = _INGEST_THREAD_LOCKS.setdefault(source_id, threading.Lock())
+    with tlock:
+        lock_path = dest_dir / ".ingest.lock"
+        with open(lock_path, "a+", encoding="utf-8") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
 def ingest_pdf(
     con: sqlite3.Connection,
     *,
@@ -107,24 +130,57 @@ def ingest_pdf(
     if not src.exists():
         raise FileNotFoundError(f"Source PDF not found: {src}")
 
-    digest = sha256_file(src)
     dest_dir = library_dir() / source_id
     dest_dir.mkdir(parents=True, exist_ok=True)
     (dest_dir / "pages").mkdir(exist_ok=True)
     (dest_dir / "rendered").mkdir(exist_ok=True)
 
+    with _source_ingest_lock(dest_dir, source_id):
+        return _ingest_pdf_locked(
+            con,
+            source_id=source_id,
+            src=src,
+            dest_dir=dest_dir,
+            title=title,
+            authors=authors,
+            year=year,
+            page_offset=page_offset,
+            academic_level=academic_level,
+            role_notes=role_notes,
+            copy_to_library=copy_to_library,
+        )
+
+
+def _ingest_pdf_locked(
+    con: sqlite3.Connection,
+    *,
+    source_id: str,
+    src: Path,
+    dest_dir: Path,
+    title: str,
+    authors: str,
+    year: int | None,
+    page_offset: int | None,
+    academic_level: str,
+    role_notes: str,
+    copy_to_library: bool,
+) -> dict[str, Any]:
     prev_src = con.execute(
         "SELECT sha256, page_offset FROM doc_sources WHERE source_id = ?",
         (source_id,),
     ).fetchone()
-    same_digest = bool(prev_src and prev_src["sha256"] == digest)
 
     stored_pdf = dest_dir / "source.pdf"
     staged_pdf: Path | None = None
-    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != digest):
-        staged_pdf = dest_dir / f".source.pdf.{os.getpid()}.tmp"
+    src_digest = sha256_file(src)
+    if copy_to_library and (not stored_pdf.exists() or sha256_file(stored_pdf) != src_digest):
+        fd, tmp_str = tempfile.mkstemp(dir=str(dest_dir), prefix=".source.pdf.", suffix=".tmp")
+        os.close(fd)
+        staged_pdf = Path(tmp_str)
         shutil.copy2(src, staged_pdf)
     open_target = staged_pdf if staged_pdf is not None else (stored_pdf if stored_pdf.exists() else src)
+    digest = sha256_file(open_target)
+    same_digest = bool(prev_src and prev_src["sha256"] == digest)
     final_pdf_path = stored_pdf if (copy_to_library or stored_pdf.exists()) else src
 
     doc = fitz.open(str(open_target))
@@ -302,6 +358,7 @@ def ingest_pdf(
             "ingested_at": ts,
         }
     except BaseException:
+        con.rollback()
         if staged_pdf is not None and staged_pdf.exists():
             try:
                 staged_pdf.unlink()
@@ -321,6 +378,7 @@ def ingest_pdf(
                 pass
     (dest_dir / "meta.json").write_text(json.dumps(meta_out, indent=2), encoding="utf-8")
     _sync_catalog_yaml(con)
+    con.commit()
     return meta_out
 
 
